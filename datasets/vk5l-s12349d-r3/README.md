@@ -6,6 +6,8 @@ Its identity (`library.json`, `p_integral/manifest.json`):
 
     p-library:scope=1-5:P_OWNER_LIBRARY_SEMANTICS=rustred-p-owner-library-2026-11-05,P_CLASS_KEY_VERSION=1,P_CENSUS_VERSION=2,P_PRESENTATION_VERSION=4,P_FAMILIES_VERSION=1,P_GAMMA_TAG_VERSION=1,P_GAMMA_TAG_MAX_M=8,P_GAMMA_TAG_WIDTH=16,P_INSERTION_KERNEL_VERSION=1,P_CARPET_KERNEL_VERSION=1,P_TRIANGLE_TEMPLATE_VERSION=1,P_DIAMOND_TEMPLATE_VERSION=1,P_SCHEME_TEMPLATE_VERSION=5,P_CUSTOM_OWNER_VERSION=2,P_LIBRARY_SCHEMA=rustred.p-owner-library.v1,P_FAMILIES_SCHEMA=rustred.p-families.v1,P_BASIS_LAYER_SCHEMA=rustred.p-basis-layer.v1,P_TOPOLOGY_VERSION=1,P_FAMILIES_5L_VERSION=1,P_PACKAGE_REVISION=vk5l-s12349d-r3
 
+Superseded for the p master catalogue by the correction [`vk5l-s12349d-r3c1`](../vk5l-s12349d-r3c1/README.md): two rows of `ggppss-5L-v4-rc4a` are wrong.
+
 ## Content
 
 - 6,946 files, 10,118,887,925 bytes

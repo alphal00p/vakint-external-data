@@ -1,0 +1,52 @@
+{
+ "schema": "vakint.external-data.catalogue-correction.v1",
+ "base_revision": "vk5l-s12349d-r3",
+ "base_release": "v0.4.0",
+ "removed": [
+  "p_integral/p-library-1-5/masters/original/ggppss_catalogue.ggppss-5L-v3.7.json.gz"
+ ],
+ "old": {
+  "p_integral/p-library-1-5/p-master-catalogue.json": {
+   "sha256": "fa3b6d3f3bd7598500a128abe87ce72c639583c9992ed8e5bd1d9afabc9a6ae6",
+   "bytes": 6838718
+  },
+  "p_integral/p-library-1-5/masters/MANIFEST.json": {
+   "sha256": "5980a4a0719ff4b65d25b15239827be7ebf10072157b2de8a7f0eef880d3185b",
+   "bytes": 1499
+  },
+  "p_integral/p-library-1-5/masters/original/ggppss_catalogue.ggppss-5L-v3.7.json.gz": {
+   "sha256": "21662aeeab6333491ae80caf98acd2f90a99cb1fc452a35aacc28bfa0ac7dc5c",
+   "bytes": 1951544
+  },
+  "p_integral/manifest.json": {
+   "sha256": "81b1b5f7ce884c31a12cb04ca0f4b39c98ce383d7a7fae46694936fb622ed3a2",
+   "bytes": 1671690
+  },
+  "manifest.json": {
+   "sha256": "281cb35e9fdc7f86ce8d1cf15185c13af81d1d0ea9a3a09ea43ec9a9b1e65867",
+   "bytes": 1659
+  }
+ },
+ "new": {
+  "p_integral/p-library-1-5/p-master-catalogue.json": {
+   "sha256": "6f6425171b78a8e1401472e2f919eb597f4eb8c10e0dbeda5df6c8e6c9a42d3b",
+   "bytes": 6834675
+  },
+  "p_integral/p-library-1-5/masters/original/ggppss_catalogue.ggppss-5L-v3.10.json.gz": {
+   "sha256": "db6780d93e90524c12b7be9d7da3c88035b5e273c519fa9d3bb9f393042b1fe4",
+   "bytes": 1950039
+  },
+  "p_integral/p-library-1-5/masters/MANIFEST.json": {
+   "sha256": "32e42bb88e065936f8aea7cb92a3463ba492b2bdbf4dcdfb1852e75338df41b8",
+   "bytes": 1515
+  },
+  "p_integral/manifest.json": {
+   "sha256": "dff56ff00cf0d70a65cd5423e602704c3292a28726e68c2a07e883bbad4500c4",
+   "bytes": 1671691
+  },
+  "manifest.json": {
+   "sha256": "790b25cc11ec432a6f2a710069b9e7c880e99535fa1ea33d8852b61705ad2e6b",
+   "bytes": 1659
+  }
+ }
+}

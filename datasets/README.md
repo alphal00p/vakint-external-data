@@ -15,6 +15,10 @@ directory per dataset revision, `datasets/<revision>/`, with
   (`p_integral/p-library-<a>-<b>/p-master-catalogue.json` in the dataset, byte-identical);
 - `README.md`: revision, sizes, where the archive is, how to restore and use it.
 
+A directory `datasets/<revision>/` that corrects a published dataset holds `INDEX.json` (the digests of the replaced files) instead of
+`DATASET.json`, with the corrected `p-master-catalogue.json`, the corrected `p_integral-manifest.json` and the sha256 list of its release
+assets.
+
 Nothing here is read by Vakint or by `tools/data.py`, and nothing here is part of a
 release archive or of a managed install. The `p_integral/` area of this repository is
 unchanged by a dataset: it keeps listing the 1L-4L library `p-library-1-4`.

@@ -3,6 +3,13 @@
 Release v0.4.0 (21 November 2026) is the current release and `data-latest` points to it.
 Earlier releases stay available unchanged.
 
+## Catalogue correction of the five-loop dataset (data-5l-vk5l-s12349d-r3c1)
+
+Two rows of the p master catalogue published with v0.4.0 (dataset `vk5l-s12349d-r3`, catalogue `ggppss-5L-v4-rc4a`) are wrong: the T216
+corner and the dotted T241 key. The correction `vk5l-s12349d-r3c1` (catalogue `ggppss-5L-v4-rc7`, [datasets/vk5l-s12349d-r3c1/](datasets/vk5l-s12349d-r3c1/README.md)) is
+published on the release `data-5l-vk5l-s12349d-r3c1`; apply it to a restored dataset, or use its catalogue through `VAKINT_P_MASTER_CATALOGUE`.
+The loop packs and managed installs of v0.4.0 do not change. Vakint's built-in catalogue `ggppss-5L-v3.2` has the same wrong T216 row.
+
 ## v0.4.0: five-loop p-integral package (library 1-5) as a checksummed dataset
 
 Release v0.4.0 (21 November 2026) adds the five-loop p-integral package (a minor
