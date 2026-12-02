@@ -1,0 +1,477 @@
+#!/usr/bin/env python3
+"""Sweep data of a p library (RustRed `rustred.p-sweep-data.v1`), checked without RustRed (Python stdlib only).
+
+A directory of sweep data is bound to one p library by its identity and holds, per topology (a presentation's
+family name):
+
+    INDEX.json                         rustred.p-sweep-data.v1: {"schema", "library": <identity>,
+                                       "families": [{"family", "slots", "bases": [{"file", "digest"}],
+                                                     "masters": [{"file", "digest"}]}],
+                                       "results": [{"digest", "family", "file", "sums", "basis"}]}
+    <family>/basis[.<n>].json          rustred.tangent-sweep-basis.v1: independent terminals, the exact relations
+                                       of the other terminals of a box through them
+    <family>/masters[.<n>].json        rustred.p-terminal-masters.v1: the terminals on the library's masters
+    <family>/results/<digest16>.json   rustred.tangent-sweep-report.v1: an exact reduction, keyed by the digest
+                                       of its demand
+
+The checks here: the inventory (exactly INDEX.json and the files it lists), schemas and keys, the digests the
+index records equal to the files' own, cross references (a result is on the terminals of its basis, masters
+rows of terminals of a basis, relation indices in range), and every coefficient read as a rational function of
+`d` and evaluated at a random point modulo 2^61 - 1 (no zero denominator). The content digests themselves
+(blake3) are recomputed by RustRed when it reads the files (`rustred tangent-sweep-data verify`), and the values
+are checked against the engine before a release; the sha256 of every file is in the area manifest.
+
+Commands:
+  check DIR [--identity TEXT]      check a directory of sweep data; print its families, results and bytes
+  datasets                         check the descriptions of sweep-data additions in datasets/<revision>/
+                                   (INDEX.json of schema vakint.external-data.sweep-data-addition.v1); also run by
+                                   `tools/data.py validate`
+"""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import random
+import re
+import sys
+from pathlib import Path
+
+DATA_SCHEMA = "rustred.p-sweep-data.v1"
+BASIS_SCHEMA = "rustred.tangent-sweep-basis.v1"
+MASTERS_SCHEMA = "rustred.p-terminal-masters.v1"
+REPORT_SCHEMA = "rustred.tangent-sweep-report.v1"
+INDEX = "INDEX.json"
+PRIME = (1 << 61) - 1
+HEX64 = re.compile(r"[0-9a-f]{64}")
+TOKEN = re.compile(r"\s*(?:(?P<number>[0-9]+)|(?P<name>[A-Za-z_][A-Za-z0-9_]*)|(?P<op>[-+*/^()]))")
+
+
+def read_json(path):
+    with open(path, encoding="utf-8") as stream:
+        return json.load(stream)
+
+
+class Expression:
+    """A rational expression of integers and the symbol `d` (+ - * / ^ and parentheses), evaluated modulo PRIME."""
+
+    def __init__(self, text):
+        self.tokens = []
+        position = 0
+        text = text.rstrip()
+        while position < len(text):
+            match = TOKEN.match(text, position)
+            if not match or match.end() == position:
+                raise ValueError(f"cannot read {text[position:position + 20]!r}")
+            kind = match.lastgroup
+            self.tokens.append((kind, match.group(kind)))
+            position = match.end()
+        if not self.tokens:
+            raise ValueError("an empty coefficient")
+
+    def value(self, d):
+        self.at, self.d = 0, d
+        result = self.sum()
+        if self.at != len(self.tokens):
+            raise ValueError(f"unexpected {self.tokens[self.at][1]!r}")
+        return result
+
+    def peek(self):
+        return self.tokens[self.at] if self.at < len(self.tokens) else (None, None)
+
+    def take(self, op):
+        if self.peek() == ("op", op):
+            self.at += 1
+            return True
+        return False
+
+    def sum(self):
+        sign = -1 if self.take("-") else (self.take("+") and 1) or 1
+        total = sign * self.product() % PRIME
+        while True:
+            if self.take("+"):
+                total = (total + self.product()) % PRIME
+            elif self.take("-"):
+                total = (total - self.product()) % PRIME
+            else:
+                return total
+
+    def product(self):
+        total = self.power()
+        while True:
+            if self.take("*"):
+                total = total * self.power() % PRIME
+            elif self.take("/"):
+                divisor = self.power()
+                if divisor == 0:
+                    raise ZeroDivisionError("a zero denominator (a division by zero) at the point")
+                total = total * pow(divisor, PRIME - 2, PRIME) % PRIME
+            else:
+                return total
+
+    def power(self):
+        base = self.atom()
+        if self.take("^"):
+            negative = self.take("-")
+            kind, text = self.peek()
+            if kind != "number":
+                raise ValueError("an exponent must be an integer")
+            self.at += 1
+            exponent = int(text)
+            if negative:
+                if base == 0:
+                    raise ZeroDivisionError("a negative power of zero")
+                base = pow(base, PRIME - 2, PRIME)
+            return pow(base, exponent, PRIME)
+        return base
+
+    def atom(self):
+        kind, text = self.peek()
+        if kind == "number":
+            self.at += 1
+            return int(text) % PRIME
+        if kind == "name":
+            if text != "d":
+                raise ValueError(f"the symbol {text!r} is not the dimension d")
+            self.at += 1
+            return self.d
+        if self.take("("):
+            value = self.sum()
+            if not self.take(")"):
+                raise ValueError("a missing ')'")
+            return value
+        if self.take("-"):
+            return -self.atom() % PRIME
+        raise ValueError(f"unexpected {text!r}")
+
+
+def check_fraction(numerator, denominator, d, where):
+    """`numerator / denominator` is a rational function of d with a nonzero denominator at d."""
+    try:
+        Expression(numerator).value(d)
+        if Expression(denominator).value(d) == 0:
+            raise ValueError("the denominator vanishes at a random point")
+    except (ValueError, ZeroDivisionError) as error:
+        raise ValueError(f"{where}: coefficient ({numerator})/({denominator}): {error}") from None
+
+
+def plain(name):
+    path = Path(name)
+    if not name or path.is_absolute() or any(part in ("", ".", "..") for part in path.parts) or "\\" in name:
+        raise ValueError(f"{name!r} is not a plain relative path")
+    return name
+
+
+def keys_exactly(value, keys, where, optional=()):
+    if not isinstance(value, dict) or not set(keys) <= set(value) <= set(keys) | set(optional):
+        raise ValueError(f"{where}: keys {sorted(value) if isinstance(value, dict) else value!r}, "
+                         f"expected {sorted(keys)}")
+
+
+def check_powers(powers, slots, where):
+    if not isinstance(powers, list) or len(powers) != slots or not all(isinstance(p, int) for p in powers):
+        raise ValueError(f"{where}: {powers!r} is not a list of {slots} powers")
+
+
+def check_basis(path, d):
+    basis = read_json(path)
+    keys_exactly(basis, ("schema", "digest", "family", "top", "box", "terminals", "relations"), path.name)
+    if basis["schema"] != BASIS_SCHEMA:
+        raise ValueError(f"{path}: schema {basis['schema']!r}")
+    family = basis["family"]
+    keys_exactly(family, ("name", "loops", "slots"), f"{path}: family")
+    slots = len(family["slots"])
+    if not all(isinstance(line, int) and 0 <= line < slots for line in basis["top"]) or not basis["top"]:
+        raise ValueError(f"{path}: top {basis['top']!r}")
+    keys_exactly(basis["box"], ("dotted", "rank_and_pinched"), f"{path}: box")
+    seen = set()
+    for terminal in basis["terminals"] + [relation["dropped"] for relation in basis["relations"]]:
+        check_powers(terminal, slots, path)
+        if tuple(terminal) in seen:
+            raise ValueError(f"{path}: the terminal {terminal} is listed twice")
+        seen.add(tuple(terminal))
+    for relation in basis["relations"]:
+        keys_exactly(relation, ("dropped", "terms"), f"{path}: relation")
+        for index, numerator, denominator in relation["terms"]:
+            if not 0 <= index < len(basis["terminals"]):
+                raise ValueError(f"{path}: a relation of {relation['dropped']} names terminal {index}")
+            check_fraction(numerator, denominator, d, f"{path}: relation of {relation['dropped']}")
+    return basis
+
+
+def check_masters(path, identity, family, terminals, d):
+    masters = read_json(path)
+    keys_exactly(masters, ("schema", "digest", "library", "family", "rows"), path.name)
+    if masters["schema"] != MASTERS_SCHEMA:
+        raise ValueError(f"{path}: schema {masters['schema']!r}")
+    if masters["library"] != identity or masters["family"] != family:
+        raise ValueError(f"{path}: rows of {masters['family']} in another library, not of {family} in the index's")
+    rows = set()
+    for row in masters["rows"]:
+        keys_exactly(row, ("terminal", "dimension", "terms", "conditions", "outside"), f"{path}: row")
+        terminal = tuple(row["terminal"])
+        if terminal in rows:
+            raise ValueError(f"{path}: the terminal {list(terminal)} has two rows")
+        if terminal not in terminals:
+            raise ValueError(f"{path}: the terminal {list(terminal)} is not one of a basis")
+        rows.add(terminal)
+        for term in row["terms"]:
+            keys_exactly(term, ("basis", "tag", "coefficient"), f"{path}: term")
+            basis = term["basis"]
+            if basis != "unit" and not (isinstance(basis, dict) and len(basis) == 1
+                                        and ("master" in basis or "residual" in basis)):
+                raise ValueError(f"{path}: basis {basis!r}")
+            if isinstance(basis, dict) and "residual" in basis:
+                keys_exactly(basis["residual"], ("id", "node", "key"), f"{path}: residual")
+            check_fraction(term["coefficient"], "1", d, f"{path}: row of {list(terminal)}")
+        for condition in row["conditions"]:
+            check_fraction(condition, "1", d, f"{path}: condition of {list(terminal)}")
+    return rows
+
+
+def check_result(path, entry, terminals, d):
+    report = read_json(path)
+    if report.get("schema") != REPORT_SCHEMA or report.get("status") != "ok":
+        raise ValueError(f"{path}: not a finished reduction ({report.get('schema')!r}, {report.get('status')!r})")
+    if report.get("digest") != entry["digest"]:
+        raise ValueError(f"{path}: the result of {report.get('digest')}, not of {entry['digest']}")
+    if report.get("terminals") != terminals:
+        raise ValueError(f"{path}: its terminals are not those of its basis")
+    # Results of a release are certified ones only: every value the reduction used carries the certificate (the
+    # statistics of RustRed's report: `values` and `certified`, or `uncertified` 0). A result that records no
+    # certification is not certified.
+    statistics = report.get("statistics") if isinstance(report.get("statistics"), dict) else {}
+    values, certified = statistics.get("values"), statistics.get("certified")
+    uncertified = statistics.get("uncertified", 0)
+    if type(values) is not int or values <= 0 or certified != values or uncertified != 0:
+        raise ValueError(f"{path}: not certified at every value (statistics values {values!r}, certified "
+                         f"{certified!r}, uncertified {uncertified!r}): only certified results are shipped")
+    sums = report.get("sums", [])
+    if len(sums) != entry["sums"]:
+        raise ValueError(f"{path}: {len(sums)} sums, the index says {entry['sums']}")
+    # The digest of the demand does not see the order of the sums: they are
+    # labelled by their place in the demand.
+    labels = [total.get("label") for total in sums]
+    if labels != [str(index) for index in range(len(sums))]:
+        raise ValueError(f"{path}: the sums are labelled {labels!r}, not in the order of the demand")
+    for total in sums:
+        if len(total["coefficients"]) != len(terminals):
+            raise ValueError(f"{path}: sum {total['label']!r} has {len(total['coefficients'])} coefficients "
+                             f"for {len(terminals)} terminals")
+        for terminal, (numerator, denominator) in zip(terminals, total["coefficients"]):
+            check_fraction(numerator, denominator, d, f"{path}: sum {total['label']!r}, terminal {terminal}")
+
+
+def check(directory, identity=None, *, seed=None):
+    """Check a directory of sweep data; returns {"families", "results", "files", "bytes"}."""
+    directory = Path(directory)
+    d = random.Random(seed).randrange(1 << 20, PRIME)
+    index = read_json(directory / INDEX)
+    keys_exactly(index, ("schema", "library", "families", "results"), INDEX)
+    if index["schema"] != DATA_SCHEMA:
+        raise ValueError(f"{INDEX}: schema {index['schema']!r}, expected {DATA_SCHEMA!r}")
+    if identity is not None and index["library"] != identity:
+        raise ValueError(f"{INDEX}: bound to the library {index['library']!r}, not {identity!r}")
+    listed = {INDEX}
+    bases = {}
+    for family in index["families"]:
+        keys_exactly(family, ("family", "slots", "bases", "masters"), f"{INDEX}: family")
+        if not HEX64.fullmatch(family["slots"]) or not family["bases"]:
+            raise ValueError(f"{INDEX}: family {family['family']!r} has no slots digest or no basis")
+        terminals = set()
+        for file in family["bases"]:
+            keys_exactly(file, ("file", "digest"), f"{INDEX}: file")
+            listed.add(plain(file["file"]))
+            basis = check_basis(directory / file["file"], d)
+            if basis["digest"] != file["digest"] or not HEX64.fullmatch(file["digest"]):
+                raise ValueError(f"{file['file']}: digest {basis['digest']!r}, the index says {file['digest']!r}")
+            if basis["family"]["name"] != family["family"]:
+                raise ValueError(f"{file['file']}: a basis of {basis['family']['name']}")
+            bases[file["digest"]] = (family["family"], basis["terminals"])
+            terminals |= {tuple(terminal) for terminal in basis["terminals"]}
+        covered = set()
+        for file in family["masters"]:
+            keys_exactly(file, ("file", "digest"), f"{INDEX}: file")
+            listed.add(plain(file["file"]))
+            rows = check_masters(directory / file["file"], index["library"], family["family"], terminals, d)
+            if not HEX64.fullmatch(file["digest"]) or read_json(directory / file["file"])["digest"] != file["digest"]:
+                raise ValueError(f"{file['file']}: no content digest or another digest than the index's")
+            if rows & covered:
+                raise ValueError(f"{file['file']}: terminals with rows in another file too")
+            covered |= rows
+    digests = set()
+    for entry in index["results"]:
+        keys_exactly(entry, ("digest", "family", "file", "sums", "basis"), f"{INDEX}: result")
+        if not HEX64.fullmatch(entry["digest"]) or entry["digest"] in digests:
+            raise ValueError(f"{INDEX}: result digest {entry['digest']!r} is malformed or repeated")
+        digests.add(entry["digest"])
+        if entry["basis"] not in bases or bases[entry["basis"]][0] != entry["family"]:
+            raise ValueError(f"{entry['file']}: its basis is not one of {entry['family']}")
+        listed.add(plain(entry["file"]))
+        check_result(directory / entry["file"], entry, bases[entry["basis"]][1], d)
+    actual = {path.relative_to(directory).as_posix() for path in directory.rglob("*") if path.is_file()}
+    if any(path.is_symlink() for path in directory.rglob("*")):
+        raise ValueError(f"{directory} contains a symlink")
+    if actual != listed:
+        raise ValueError(f"{directory}: files differ from its index (extra {sorted(actual - listed)[:3]}, "
+                         f"missing {sorted(listed - actual)[:3]})")
+    return {"families": [family["family"] for family in index["families"]],
+            "results": len(index["results"]), "files": len(actual),
+            "bytes": sum((directory / name).stat().st_size for name in actual)}
+
+
+ADDITION_SCHEMA = "vakint.external-data.sweep-data-addition.v1"
+CONTENT_FILE = "p-content.json"  # a p library's content digest (RustRed `p-package` of the frozen line writes one)
+RECORD = re.compile(r"[0-9a-f]{64}")
+
+
+def check_record(record, where):
+    if not isinstance(record, dict) or set(record) != {"sha256", "bytes"} or not RECORD.fullmatch(str(record["sha256"])) \
+            or type(record["bytes"]) is not int or record["bytes"] < 0:
+        raise ValueError(f"{where}: {record!r} is not a sha256 and size record")
+
+
+def validate_datasets(root):
+    """The descriptions of sweep-data additions in `root/datasets/<revision>/` (INDEX.json of schema
+    vakint.external-data.sweep-data-addition.v1): the records, the copy of the area manifest the addition writes and
+    its `sweep_data` entries, the chain to the base revision's area manifest. Returns the revisions checked."""
+    root, checked = Path(root), []
+    for index_path in sorted((root / "datasets").glob("*/INDEX.json")):
+        index = read_json(index_path)
+        if index.get("schema") != ADDITION_SCHEMA:
+            continue
+        revision = index_path.parent
+        keys_exactly(index, ("schema", "base_revision", "base_release", "removed", "old", "new", "sweep_data"),
+                     str(index_path))
+        base = root / "datasets" / index["base_revision"]
+        if not base.is_dir():
+            raise ValueError(f"{index_path}: the base revision {index['base_revision']} is not described in datasets/")
+        for side in ("old", "new"):
+            for name, record in index[side].items():
+                plain(name)
+                check_record(record, f"{index_path}: {side} {name}")
+        if index["removed"]:
+            raise ValueError(f"{index_path}: an addition removes nothing")
+        for name in ("manifest.json", "p_integral/manifest.json"):
+            if name not in index["old"] or name not in index["new"]:
+                raise ValueError(f"{index_path}: {name} must have an old and a new record")
+        area_copy = revision / "p_integral-manifest.json"
+        base_copy = base / "p_integral-manifest.json"
+        for copy, record, what in ((area_copy, index["new"]["p_integral/manifest.json"], "new"),
+                                   (base_copy, index["old"]["p_integral/manifest.json"], "old")):
+            data_bytes = copy.read_bytes()
+            if {"sha256": hashlib.sha256(data_bytes).hexdigest(), "bytes": len(data_bytes)} != record:
+                raise ValueError(f"{copy}: not the {what} area manifest of {index_path}")
+        area = json.loads(area_copy.read_text())
+        entries = area.get("sweep_data")
+        if not isinstance(entries, list) or not entries:
+            raise ValueError(f"{area_copy}: no sweep_data entries")
+        # A p library with a content digest (`p-content.json`) makes RustRed keep the terminal rows of every read of a
+        # campaign result in the package directory (written there, also by production's second runs); the sweep data of
+        # a release are bound to libraries without one.
+        for library in area["libraries"]:
+            if CONTENT_FILE in library.get("files", {}):
+                raise ValueError(f"{area_copy}: the library {library['directory']} carries {CONTENT_FILE}: refused for "
+                                 "sweep data (its rows would be written into every campaign package read)")
+        added = {name for name in index["new"] if name not in index["old"]}
+        listed = set()
+        for entry in entries:
+            if entry.get("schema") != DATA_SCHEMA:
+                raise ValueError(f"{area_copy}: sweep data of schema {entry.get('schema')!r}")
+            library = next((item for item in area["libraries"] if item["directory"] == entry.get("library")), None)
+            if library is None or library["identity"] != entry.get("identity"):
+                raise ValueError(f"{area_copy}: sweep data {entry.get('directory')} not bound to a listed library")
+            for name, record in entry["files"].items():
+                full = f"p_integral/{entry['directory']}/{plain(name)}"
+                if index["new"].get(full) != record:
+                    raise ValueError(f"{index_path}: {full} is not recorded as the area manifest lists it")
+                listed.add(full)
+        if listed != added:
+            raise ValueError(f"{index_path}: added files differ from the sweep_data entries "
+                             f"(extra {sorted(added - listed)[:3]}, missing {sorted(listed - added)[:3]})")
+        keys_exactly(index["sweep_data"], ("directory", "index_sha256"), f"{index_path}: sweep_data")
+        record = index["new"].get(f"{index['sweep_data']['directory']}/{INDEX}")
+        if record is None or record["sha256"] != index["sweep_data"]["index_sha256"]:
+            raise ValueError(f"{index_path}: sweep_data names an index the addition does not hold")
+        for line in (revision / "SHA256SUMS").read_text().splitlines():
+            digest, _, name = line.partition("  ")
+            if not RECORD.fullmatch(digest) or not name or "/" in name:
+                raise ValueError(f"{revision / 'SHA256SUMS'}: line {line!r}")
+        if (revision / "learns").exists():
+            validate_learns(revision)
+        checked.append(revision.name)
+    return checked
+
+
+LEARNS_SCHEMA = "vakint.external-data.p-sweep-learns.v1"
+LEARN_SCHEMA = "vakint.external-data.p-sweep-learn.v1"
+# Layouts of the sweep's lasting cache that RustRed's reader of structure format 2 reads (tools/install_learns.py).
+LEARN_LAYOUTS = ("v4.1.1.1", "f2")
+COMMIT = re.compile(r"[0-9a-f]{40}")
+
+
+def validate_learns(revision):
+    """`datasets/<revision>/learns/`: MANIFEST.json (schema vakint.external-data.p-sweep-learns.v1: one solver commit,
+    one layout this release reads, one record per archive) and SHA256SUMS (exactly the archives the manifest records).
+    Returns the number of archives. An archive of another format (another layout, another commit, another record
+    schema) is refused."""
+    directory = Path(revision) / "learns"
+    manifest = read_json(directory / "MANIFEST.json")
+    keys_exactly(manifest, ("schema", "revision", "library", "engine_commit", "layout", "reader", "install", "archives"),
+                 f"{directory}/MANIFEST.json")
+    if manifest["schema"] != LEARNS_SCHEMA or manifest["revision"] != Path(revision).name:
+        raise ValueError(f"{directory}/MANIFEST.json: schema {manifest['schema']!r} or revision {manifest['revision']!r}")
+    if manifest["layout"] not in LEARN_LAYOUTS or not COMMIT.fullmatch(manifest["engine_commit"]):
+        raise ValueError(f"{directory}/MANIFEST.json: an archive set of another format (layout {manifest['layout']!r}, "
+                         f"commit {manifest['engine_commit']!r}); this release reads {', '.join(LEARN_LAYOUTS)}")
+    files, tags = {}, set()
+    for record in manifest["archives"]:
+        where = f"{directory}/MANIFEST.json: {record.get('tag')!r}"
+        if record.get("schema") != LEARN_SCHEMA or record.get("tag") in tags:
+            raise ValueError(f"{where}: record schema {record.get('schema')!r} or a repeated tag")
+        tags.add(record["tag"])
+        if record["layout"]["versions"] != manifest["layout"] or record["engine"]["rustred_commit"] != \
+                manifest["engine_commit"]:
+            raise ValueError(f"{where}: an archive of another format (layout {record['layout']['versions']!r}, commit "
+                             f"{record['engine']['rustred_commit']!r})")
+        for path, entry in record.get("shared", {}).items():
+            plain(path)
+            if not (isinstance(entry, list) and len(entry) == 5 and all(type(v) is int for v in entry[:4])
+                    and RECORD.fullmatch(str(entry[4]))):
+                raise ValueError(f"{where}: shared file {path!r}: {entry!r} is not [rank, dot_states, field_degree, "
+                                 "fields, sha256]")
+        archive = record["archive"]
+        check_record({"sha256": archive["sha256"], "bytes": archive["bytes"]}, where)
+        name = plain(archive["file"])
+        if "/" in name or name != f"{manifest['revision']}-learn-{record['tag']}.tar.zst" or name in files:
+            raise ValueError(f"{where}: archive file {name!r}")
+        files[name] = archive["sha256"]
+    listed = {}
+    for line in (directory / "SHA256SUMS").read_text().splitlines():
+        digest, _, name = line.partition("  ")
+        if not RECORD.fullmatch(digest) or not name:
+            raise ValueError(f"{directory}/SHA256SUMS: line {line!r}")
+        listed[name] = digest
+    if listed != files:
+        raise ValueError(f"{directory}/SHA256SUMS: not the archives of MANIFEST.json")
+    return len(files)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    commands = parser.add_subparsers(dest="command", required=True)
+    checking = commands.add_parser("check")
+    checking.add_argument("directory", type=Path)
+    checking.add_argument("--identity")
+    commands.add_parser("datasets")
+    arguments = parser.parse_args()
+    if arguments.command == "datasets":
+        print(json.dumps({"sweep_data_additions": validate_datasets(Path(__file__).resolve().parents[1])}))
+        return
+    report = check(arguments.directory, arguments.identity)
+    print(json.dumps(report))
+
+
+if __name__ == "__main__":
+    sys.exit(main())

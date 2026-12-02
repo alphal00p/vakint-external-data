@@ -3,6 +3,15 @@
 Release v0.4.0 (21 November 2026) is the current release and `data-latest` points to it.
 Earlier releases stay available unchanged.
 
+## Stored sweep data of the five-loop dataset
+
+[`datasets/vk5l-s12349d-r3c1-sw1`](datasets/vk5l-s12349d-r3c1-sw1/README.md) adds to `vk5l-s12349d-r3c1` what RustRed's
+tangent-field sweep computed for the hardest five-loop boxes: terminal bases, rows from the terminals to the library's
+masters, certified exact results keyed by the digest of their demand (64 families, 22,585 terminals,
+22,525 rows, 1 results), and the learns of 97 boxes as separate assets. Release
+`data-5l-vk5l-s12349d-r3c1-sw1`; `tools/sweep_data.py` checks such data without RustRed, `tools/install_learns.py`
+installs the learns.
+
 ## Catalogue correction of the five-loop dataset (data-5l-vk5l-s12349d-r3c1)
 
 Two rows of the p master catalogue published with v0.4.0 (dataset `vk5l-s12349d-r3`, catalogue `ggppss-5L-v4-rc4a`) are wrong: the T216

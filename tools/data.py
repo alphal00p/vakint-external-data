@@ -1204,6 +1204,9 @@ def validate(root=None, *, light_cache_admission=None):
             ):
                 raise ValueError("original validation evidence checksum mismatch")
     runtime_cache_assets(root, manifest)
+    from sweep_data import validate_datasets as validate_sweep_datasets
+
+    validate_sweep_datasets(root)
     if light_cache_admission is not None:
         output = Path(light_cache_admission).resolve()
         if output.is_relative_to(root.resolve()):
