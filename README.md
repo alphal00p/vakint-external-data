@@ -3,6 +3,23 @@
 Release v0.4.0 (21 November 2026) is the current release and `data-latest` points to it.
 Earlier releases stay available unchanged.
 
+## Five-loop dataset vk5l-s12349d-r4c1 (library revision vk5l-s12349d-r4) and its stored sweep data
+
+[`datasets/vk5l-s12349d-r4c1`](datasets/vk5l-s12349d-r4c1/README.md) is the five-loop p library `p-library-1-5` with the
+package revision `vk5l-s12349d-r4`: it differs from `vk5l-s12349d-r3c1` only in the rule tables of seven custom
+owners (key order `eps_third`) and in the revision of its identity; terminals, masters, the catalogue and every value are
+unchanged. Release `data-5l-vk5l-s12349d-r4c1` (restore as for `vk5l-s12349d-r3`).
+
+[`datasets/vk5l-s12349d-r4c1-sw1`](datasets/vk5l-s12349d-r4c1-sw1/README.md) adds to it the stored sweep data of
+`vk5l-s12349d-r3c1-sw1`, re-keyed to the r4 identity with no row recomputed (64 families, 22,585 terminals,
+22,525 rows, 1 results), and the learns of 103 boxes. Release `data-5l-vk5l-s12349d-r4c1-sw1`.
+
+Install `vk5l-s12349d-r4c1` and `vk5l-s12349d-r4c1-sw1` in ONE step, before the first run on the new library. Next to the r3-keyed sweep data of `vk5l-s12349d-r3c1-sw1` the r4 library makes vakint ignore every stored row and the stored T266 result, with only a note on stderr: the values stay right, but every terminal goes through the tables again (measured: the five-loop row request of the install check, read 125 s -> 231 s).
+
+The identity of a library holds no digest of its rule tables. Before the first run on `vk5l-s12349d-r4c1`, delete everything written under the `vk5l-s12349d-r4` identity by a pre-release copy of the library: RustRed step caches and persistent recipe caches, RustRed resume states (`RUSTRED_RESUME_DIR`) and vakint's p checkpoints (`p_checkpoint_dir`); all of them are keyed by the identity without a digest of the tables. What was written under `vk5l-s12349d-r3` is kept apart by the identity and needs nothing.
+
+For a program that pins the library, three pins change together: `p_library_sha256` (the content digest of the library directory: sha256 over every file, path and size framed, directories depth first in name order) becomes `826e3ca15e2e601b1e183c33df704782114cca93b53753459575a10bb0cf463a` (was `3ac863db73a414035d5a190c827e88370e43bc159cf29f2abc8ae23cc590ecc1`), the library path becomes `<new revision directory>/p_integral/p-library-1-5`, and the node-class files carry a new `# library:` line (they are re-issued for r4).
+
 ## Stored sweep data of the five-loop dataset
 
 [`datasets/vk5l-s12349d-r3c1-sw1`](datasets/vk5l-s12349d-r3c1-sw1/README.md) adds to `vk5l-s12349d-r3c1` what RustRed's

@@ -339,6 +339,9 @@ def validate_datasets(root):
     root, checked = Path(root), []
     for index_path in sorted((root / "datasets").glob("*/INDEX.json")):
         index = read_json(index_path)
+        if index.get("schema") == REPLACEMENT_SCHEMA:
+            checked.append(validate_replacement(root, index_path, index))
+            continue
         if index.get("schema") != ADDITION_SCHEMA:
             continue
         revision = index_path.parent
@@ -404,6 +407,99 @@ def validate_datasets(root):
     return checked
 
 
+REPLACEMENT_SCHEMA = "vakint.external-data.sweep-data-replacement.v1"
+MANIFESTS = ("manifest.json", "p_integral/manifest.json")
+
+
+def area_data_records(area, where):
+    """The data files an area manifest's `sweep_data` entries list, as `p_integral/<directory>/<name>` -> record."""
+    records = {}
+    for entry in area.get("sweep_data", []):
+        for name, record in entry["files"].items():
+            records[f"p_integral/{entry['directory']}/{plain(name)}"] = record
+    return records
+
+
+def validate_replacement(root, index_path, index):
+    """A sweep-data release that REPLACES the data of an earlier one (INDEX.json of schema
+    vakint.external-data.sweep-data-replacement.v1): `bases` = the published states its apply tool starts from (each a
+    revision described in datasets/, with its two manifests and exactly the data files its area manifest lists), `new` =
+    the two manifests and every data file after the apply, `removed` = the data files of the base revision that the
+    release drops. Checked: the records, every base against its own description, the new area manifest's entries against
+    `new`, `removed` against the base revision, the index the release names, the checksums, the learns. Returns the
+    revision."""
+    revision = index_path.parent
+    keys_exactly(index, ("schema", "revision", "base_revision", "base_release", "bases", "removed", "new",
+                         "sweep_data"), str(index_path))
+    if index["revision"] != revision.name:
+        raise ValueError(f"{index_path}: the revision {index['revision']!r} is not its directory's name")
+    if index["base_revision"] not in index["bases"]:
+        raise ValueError(f"{index_path}: the base revision {index['base_revision']} is not among the bases")
+    keys_exactly(index["sweep_data"], ("directory", "index_sha256"), f"{index_path}: sweep_data")
+    directory = index["sweep_data"]["directory"]
+    for side, files in [("new", index["new"])] + [(f"base {name}", files) for name, files in index["bases"].items()]:
+        for name, record in files.items():
+            plain(name)
+            check_record(record, f"{index_path}: {side} {name}")
+        for name in MANIFESTS:
+            if name not in files:
+                raise ValueError(f"{index_path}: {side} has no record of {name}")
+        stray = [name for name in files if name not in MANIFESTS and not name.startswith(directory + "/")]
+        if stray:
+            raise ValueError(f"{index_path}: {side} records files outside {directory}: {stray[:3]}")
+    for name, files in index["bases"].items():
+        base = root / "datasets" / name
+        if not base.is_dir():
+            raise ValueError(f"{index_path}: the base {name} is not described in datasets/")
+        copy = base / "p_integral-manifest.json"
+        if data_record(copy) != files["p_integral/manifest.json"]:
+            raise ValueError(f"{copy}: not the area manifest the base {name} of {index_path} records")
+        listed = area_data_records(read_json(copy), str(copy))
+        held = {key: value for key, value in files.items() if key not in MANIFESTS}
+        if listed != held:
+            raise ValueError(f"{index_path}: the base {name} records other data files than its area manifest lists")
+    area_copy = revision / "p_integral-manifest.json"
+    if data_record(area_copy) != index["new"]["p_integral/manifest.json"]:
+        raise ValueError(f"{area_copy}: not the new area manifest of {index_path}")
+    area = json.loads(area_copy.read_text())
+    entries = area.get("sweep_data")
+    if not isinstance(entries, list) or len(entries) != 1:
+        raise ValueError(f"{area_copy}: exactly one sweep_data entry is written")
+    for library in area["libraries"]:
+        if CONTENT_FILE in library.get("files", {}):
+            raise ValueError(f"{area_copy}: the library {library['directory']} carries {CONTENT_FILE}: refused for "
+                             "sweep data (its rows would be written into every campaign package read)")
+    entry = entries[0]
+    if entry.get("schema") != DATA_SCHEMA:
+        raise ValueError(f"{area_copy}: sweep data of schema {entry.get('schema')!r}")
+    library = next((item for item in area["libraries"] if item["directory"] == entry.get("library")), None)
+    if library is None or library["identity"] != entry.get("identity"):
+        raise ValueError(f"{area_copy}: sweep data {entry.get('directory')} not bound to a listed library")
+    if f"p_integral/{entry['directory']}" != directory:
+        raise ValueError(f"{index_path}: sweep_data names {directory}, the area manifest {entry['directory']}")
+    new_data = {key: value for key, value in index["new"].items() if key not in MANIFESTS}
+    if area_data_records(area, str(area_copy)) != new_data:
+        raise ValueError(f"{index_path}: the new data files differ from the sweep_data entry of {area_copy}")
+    base_data = {key for key in index["bases"][index["base_revision"]] if key not in MANIFESTS}
+    if index["removed"] != sorted(base_data - set(new_data)):
+        raise ValueError(f"{index_path}: removed is not the base revision's data files the release drops")
+    record = index["new"].get(f"{directory}/{INDEX}")
+    if record is None or record["sha256"] != index["sweep_data"]["index_sha256"]:
+        raise ValueError(f"{index_path}: sweep_data names an index the release does not hold")
+    for line in (revision / "SHA256SUMS").read_text().splitlines():
+        digest, _, name = line.partition("  ")
+        if not RECORD.fullmatch(digest) or not name or "/" in name:
+            raise ValueError(f"{revision / 'SHA256SUMS'}: line {line!r}")
+    if (revision / "learns").exists():
+        validate_learns(revision)
+    return revision.name
+
+
+def data_record(path):
+    data_bytes = Path(path).read_bytes()
+    return {"sha256": hashlib.sha256(data_bytes).hexdigest(), "bytes": len(data_bytes)}
+
+
 LEARNS_SCHEMA = "vakint.external-data.p-sweep-learns.v1"
 LEARN_SCHEMA = "vakint.external-data.p-sweep-learn.v1"
 # Layouts of the sweep's lasting cache that RustRed's reader of structure format 2 reads (tools/install_learns.py).
@@ -414,7 +510,8 @@ COMMIT = re.compile(r"[0-9a-f]{40}")
 def validate_learns(revision):
     """`datasets/<revision>/learns/`: MANIFEST.json (schema vakint.external-data.p-sweep-learns.v1: one solver commit,
     one layout this release reads, one record per archive) and SHA256SUMS (exactly the archives the manifest records).
-    Returns the number of archives. An archive of another format (another layout, another commit, another record
+    An archive an earlier release hosts (`hosted_by`) keeps that release's name, sha256 and size, as its own description
+    in datasets/ lists it: one manifest can list the complete set of several releases. Returns the number of archives. An archive of another format (another layout, another commit, another record
     schema) is refused."""
     directory = Path(revision) / "learns"
     manifest = read_json(directory / "MANIFEST.json")
@@ -443,8 +540,22 @@ def validate_learns(revision):
                                  "fields, sha256]")
         archive = record["archive"]
         check_record({"sha256": archive["sha256"], "bytes": archive["bytes"]}, where)
+        # An archive hosted by an earlier release (`hosted_by`: its release tag and revision) is listed with the name,
+        # sha256 and size that release's own learns manifest gives it; absent: hosted by this release.
+        host = archive.get("hosted_by")
+        hosted = manifest["revision"]
+        if host is not None:
+            keys_exactly(host, ("release", "revision"), f"{where}: hosted_by")
+            hosted = plain(host["revision"])
+            if hosted != manifest["revision"]:
+                other = Path(revision).parent / hosted / "learns" / "MANIFEST.json"
+                if not other.is_file():
+                    raise ValueError(f"{where}: hosted by {hosted}, whose learns are not described in datasets/")
+                theirs = next((item for item in read_json(other)["archives"] if item.get("tag") == record["tag"]), None)
+                if theirs is None or any(theirs["archive"].get(k) != archive[k] for k in ("file", "sha256", "bytes")):
+                    raise ValueError(f"{where}: not the archive {hosted}'s learns manifest lists under this tag")
         name = plain(archive["file"])
-        if "/" in name or name != f"{manifest['revision']}-learn-{record['tag']}.tar.zst" or name in files:
+        if "/" in name or name != f"{hosted}-learn-{record['tag']}.tar.zst" or name in files:
             raise ValueError(f"{where}: archive file {name!r}")
         files[name] = archive["sha256"]
     listed = {}

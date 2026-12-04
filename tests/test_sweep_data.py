@@ -270,5 +270,129 @@ class DatasetsTest(unittest.TestCase):
             sweep_data.validate_learns(revision)
 
 
+class ReplacementTest(DatasetsTest):
+    """A release that replaces the sweep data of an earlier one (datasets/rev2 replaces rev, from rev or from base)."""
+
+    def setUp(self):
+        super().setUp()
+        base_area = json.loads((self.root / "datasets/base/p_integral-manifest.json").read_text())
+        files = {"INDEX.json": {"sha256": "b1" * 32, "bytes": 11}, "P1L/masters.json": {"sha256": "c1" * 32, "bytes": 30}}
+        area = dict(base_area, sweep_data=[{"directory": "p-sweep-1-1", "schema": sweep_data.DATA_SCHEMA,
+                                            "library": "p-library-1-1", "identity": IDENTITY, "files": files}])
+        revision = self.root / "datasets/rev2"
+        write(revision / "p_integral-manifest.json", area)
+        (revision / "SHA256SUMS").write_text(f"{'d1' * 32}  rev2-sweep-data.tar.gz\n")
+        rev = json.loads(self.index.read_text())
+        rev_area = data.file_record(self.root / "datasets/rev/p_integral-manifest.json")
+        base_record = data.file_record(self.root / "datasets/base/p_integral-manifest.json")
+        rev_data = {name: value for name, value in rev["new"].items() if name.startswith("p_integral/p-sweep-1-1/")}
+        self.replacement = revision / "INDEX.json"
+        write(self.replacement, {
+            "schema": sweep_data.REPLACEMENT_SCHEMA, "revision": "rev2", "base_revision": "rev", "base_release": "v1",
+            "bases": {"rev": {"manifest.json": rev["new"]["manifest.json"], "p_integral/manifest.json": rev_area,
+                              **rev_data},
+                      "base": {"manifest.json": {"sha256": "ee" * 32, "bytes": 5}, "p_integral/manifest.json": base_record}},
+            "removed": ["p_integral/p-sweep-1-1/P1L/basis.json"],
+            "new": {"manifest.json": {"sha256": "f1" * 32, "bytes": 5},
+                    "p_integral/manifest.json": data.file_record(revision / "p_integral-manifest.json"),
+                    **{f"p_integral/p-sweep-1-1/{name}": value for name, value in files.items()}},
+            "sweep_data": {"directory": "p_integral/p-sweep-1-1", "index_sha256": "b1" * 32}})
+
+    def test_a_description_is_checked(self):
+        self.assertEqual(sweep_data.validate_datasets(self.root), ["rev", "rev2"])
+
+    def test_other_descriptions_are_not_read(self):
+        write(self.root / "datasets/other/INDEX.json", {"schema": "vakint.external-data.catalogue-correction.v1"})
+        self.assertEqual(sweep_data.validate_datasets(self.root), ["rev", "rev2"])
+
+    def test_learns_are_checked(self):
+        self.assertEqual(sweep_data.validate_learns(self.learns()), 1)
+        self.assertEqual(sweep_data.validate_datasets(self.root), ["rev", "rev2"])
+
+    def refused(self, change, text=None):
+        edit(self.replacement, change)
+        with self.assertRaises(ValueError) as caught:
+            sweep_data.validate_datasets(self.root)
+        if text:
+            self.assertIn(text, str(caught.exception))
+
+    def test_a_wrong_removed_list_is_refused(self):
+        self.refused(lambda value: value.update(removed=[]), "removed")
+
+    def test_a_base_file_its_description_does_not_list_is_refused(self):
+        self.refused(lambda value: value["bases"]["rev"]["p_integral/p-sweep-1-1/P1L/basis.json"].update(bytes=99),
+                     "base rev")
+
+    def test_a_base_data_file_left_out_is_refused(self):
+        self.refused(lambda value: value["bases"]["rev"].pop("p_integral/p-sweep-1-1/INDEX.json"), "base rev")
+
+    def test_a_bare_base_with_data_files_is_refused(self):
+        self.refused(lambda value: value["bases"]["base"].update(
+            {"p_integral/p-sweep-1-1/INDEX.json": {"sha256": "bb" * 32, "bytes": 10}}), "base base")
+
+    def test_new_files_the_area_does_not_list_are_refused(self):
+        self.refused(lambda value: value["new"].update(
+            {"p_integral/p-sweep-1-1/P1L/extra.json": {"sha256": "a1" * 32, "bytes": 1}}), "differ")
+
+    def test_a_base_revision_not_among_the_bases_is_refused(self):
+        self.refused(lambda value: value.update(base_revision="other"), "not among the bases")
+
+    def test_an_undescribed_base_is_refused(self):
+        self.refused(lambda value: value["bases"].update(ghost=value["bases"]["base"]), "not described")
+
+    def test_another_index_is_refused(self):
+        self.refused(lambda value: value["sweep_data"].update(index_sha256="b2" * 32), "index")
+
+    def test_files_outside_the_directory_are_refused(self):
+        self.refused(lambda value: value["new"].update({"p_integral/other/x": {"sha256": "a2" * 32, "bytes": 1}}),
+                     "outside")
+
+    def test_a_revision_named_otherwise_is_refused(self):
+        self.refused(lambda value: value.update(revision="rev3"), "revision")
+
+    def complete_learns(self, change=None):
+        """rev2's learns: ONE manifest listing rev's archive (hosted by rev's release) and rev2's own new archive."""
+        self.learns()
+        theirs = json.loads((self.root / "datasets/rev/learns/MANIFEST.json").read_text())["archives"][0]
+        hosted = json.loads(json.dumps(theirs))
+        hosted["archive"]["hosted_by"] = {"release": "data-rev", "revision": "rev"}
+        own = json.loads(json.dumps(theirs))
+        own.update(tag="box_p2")
+        own["archive"].update(file="rev2-learn-box_p2.tar.zst", sha256="34" * 32,
+                              hosted_by={"release": "data-rev2", "revision": "rev2"})
+        manifest = {"schema": sweep_data.LEARNS_SCHEMA, "revision": "rev2", "library": IDENTITY,
+                    "engine_commit": "ab" * 20, "layout": "v4.1.1.1", "reader": "r", "install": "i",
+                    "archives": [hosted, own]}
+        if change:
+            change(manifest)
+        directory = self.root / "datasets/rev2/learns"
+        write(directory / "MANIFEST.json", manifest)
+        (directory / "SHA256SUMS").write_text("".join(f"{r['archive']['sha256']}  {r['archive']['file']}\n"
+                                                      for r in manifest["archives"]))
+        return self.root / "datasets/rev2"
+
+    def test_one_manifest_lists_archives_of_two_releases(self):
+        self.assertEqual(sweep_data.validate_learns(self.complete_learns()), 2)
+        self.assertEqual(sweep_data.validate_datasets(self.root), ["rev", "rev2"])
+
+    def test_a_hosted_archive_of_other_bytes_is_refused(self):
+        revision = self.complete_learns(lambda m: m["archives"][0]["archive"].update(sha256="56" * 32))
+        with self.assertRaises(ValueError) as caught:
+            sweep_data.validate_learns(revision)
+        self.assertIn("not the archive", str(caught.exception))
+
+    def test_an_archive_hosted_by_an_undescribed_release_is_refused(self):
+        revision = self.complete_learns(lambda m: m["archives"][0]["archive"]["hosted_by"].update(revision="ghost"))
+        with self.assertRaises(ValueError) as caught:
+            sweep_data.validate_learns(revision)
+        self.assertIn("not described", str(caught.exception))
+
+    def test_an_archive_named_after_another_release_is_refused(self):
+        revision = self.complete_learns(lambda m: m["archives"][1]["archive"].update(file="rev-learn-box_p2.tar.zst"))
+        with self.assertRaises(ValueError) as caught:
+            sweep_data.validate_learns(revision)
+        self.assertIn("archive file", str(caught.exception))
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -20,7 +20,13 @@ Every other file is the same in every archive that has it.
 Every archive is checked before anything is written: its size and sha256 against the manifest, its members inside
 `<layout>/<family directory>/` (regular files and directories only), its layout and solver commit those of the
 manifest; a layout this tool does not know (an archive of another format) is refused. --check writes nothing. Needs
-python3 and GNU tar with zstd (`tar --zstd`)."""
+python3 and GNU tar with zstd (`tar --zstd`).
+
+A manifest may list archives that an earlier release hosts (`hosted_by` of an archive: that release's tag and
+revision; the archive keeps its name, sha256 and size). Put the archives of every release it names in one directory:
+the larger box's file of a shared structure is decided among the archives present in a run and what earlier runs
+under the same manifest installed, so run it once with all of them present (an archive left out is named with the
+release that hosts it). Such a run also corrects a cache installed earlier from another manifest."""
 import hashlib
 import json
 import os
@@ -119,7 +125,8 @@ def main(arguments):
             refuse(f"{record.get('tag')}: record schema {record.get('schema')!r}")
         path = os.path.join(archives, plain(record["archive"]["file"]))
         if not os.path.isfile(path):
-            absent.append(record["tag"])
+            host = record["archive"].get("hosted_by", {}).get("release")
+            absent.append(record["tag"] + (f" (an asset of {host})" if host else ""))
             continue
         files += check_archive(path, record, manifest)
         present.append((record, path))
