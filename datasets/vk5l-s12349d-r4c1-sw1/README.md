@@ -86,7 +86,7 @@ its checksums).
 Learns: 103 archives (one per box), made by RustRed `d8637b54a1de0d43305bf0481d7d36ac95efb4db`, layout of the lasting cache `v4.1.1.1`
 (structure format 1), read in place by RustRed's reader of structure format 2. 97 of them are the
 unchanged assets of `data-5l-vk5l-s12349d-r3c1-sw1` (`hosted_by` in the manifest), 6 (7,556,807,742 bytes)
-are assets of this release.
+are assets of this release. One archive, `vk5l-s12349d-r4c1-sw1-learn-T276-047666-10.tar.zst` (2,627,291,607 bytes), is above the size limit of a release asset and is published in 2 parts, `vk5l-s12349d-r4c1-sw1-learn-T276-047666-10.tar.zst.part-000` to `.part-001`; rebuild it next to the other archives with `cat vk5l-s12349d-r4c1-sw1-learn-T276-047666-10.tar.zst.part-* > vk5l-s12349d-r4c1-sw1-learn-T276-047666-10.tar.zst` (`vk5l-s12349d-r4c1-sw1-learn-T276-047666-10.tar.zst.parts.txt` lists the parts' sha256). `SHA256SUMS` and the learns manifest name the WHOLE archive and check it as usual.
 
 ## How it was checked
 
