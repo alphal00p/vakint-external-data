@@ -3,6 +3,14 @@
 Release v0.4.0 (21 November 2026) is the current release and `data-latest` points to it.
 Earlier releases stay available unchanged.
 
+## Fifth stage of the hard-terminal rows of the five-loop dataset (sw2e: a list stage)
+
+[`datasets/vk5l-s12349d-r3c1-sw2e`](datasets/vk5l-s12349d-r3c1-sw2e/README.md): the sweep data of `vk5l-s12349d-r3c1-sw2d` unchanged (no new row); the cumulative per-row list `hard-rows.tsv` now also lists the 19 hard rows first released in sw1, each with a second walk (routes 2). Release `data-5l-vk5l-s12349d-r3c1-sw2e`; data and pins as `vk5l-s12349d-r3c1-sw2d`.
+
+[`datasets/vk5l-s12349d-r4c1-sw2e`](datasets/vk5l-s12349d-r4c1-sw2e/README.md): the sweep data of `vk5l-s12349d-r4c1-sw2d` unchanged (no new row); the cumulative per-row list `hard-rows.tsv` now also lists the 19 hard rows first released in sw1, each with a second walk (routes 2). Release `data-5l-vk5l-s12349d-r4c1-sw2e`; data and pins as `vk5l-s12349d-r4c1-sw2d`.
+
+A second route guards the procedure in which the two routes differ and a fault of a single run or binary, not a stored table that both routes used: the 19 first-stage rows' two walks used the same stored tables at every line count, so their second walk guards the walk and replay of another engine build and run.
+
 ## Fourth stage of the hard-terminal rows of the five-loop dataset (sw2d)
 
 [`datasets/vk5l-s12349d-r3c1-sw2d`](datasets/vk5l-s12349d-r3c1-sw2d/README.md) adds to `vk5l-s12349d-r3c1-sw2c` 1 row of hard terminals (1 family; the per-row list `hard-rows.tsv` names each row's route and value check); every row of `vk5l-s12349d-r3c1-sw2c` is unchanged. Release `data-5l-vk5l-s12349d-r3c1-sw2d`; installed as its own new read-only directory (`install_sweep_data.py`). Its learns manifest `learns/MANIFEST.json` is the complete set (104 archives, one new: T270-201629-7) and supersedes the earlier ones of this line.
