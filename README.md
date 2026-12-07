@@ -3,6 +3,16 @@
 Release v0.4.0 (21 November 2026) is the current release and `data-latest` points to it.
 Earlier releases stay available unchanged.
 
+## Eighth stage of the hard-terminal rows of the five-loop dataset (sw2h)
+
+[`datasets/vk5l-s12349d-r3c1-sw2h`](datasets/vk5l-s12349d-r3c1-sw2h/README.md) adds to `vk5l-s12349d-r3c1-sw2g` 19 rows of hard terminals (3 families; the per-row list `hard-rows.tsv` names each row's route and value check); every row of `vk5l-s12349d-r3c1-sw2g` is unchanged. Release `data-5l-vk5l-s12349d-r3c1-sw2h`; installed as its own new read-only directory (`install_sweep_data.py`).
+
+[`datasets/vk5l-s12349d-r4c1-sw2h`](datasets/vk5l-s12349d-r4c1-sw2h/README.md) adds to `vk5l-s12349d-r4c1-sw2g` 19 rows of hard terminals (3 families; the per-row list `hard-rows.tsv` names each row's route and value check); every row of `vk5l-s12349d-r4c1-sw2g` is unchanged. Release `data-5l-vk5l-s12349d-r4c1-sw2h`; installed as its own new read-only directory (`install_sweep_data.py`).
+
+The series is add-only: a row, once released, never changes, and every later stage is a superset. Installing a keying's stage changes the data digest a campaign bound to that keying's `sw2g` stage pins (`vk5l-s12349d-r3c1-sw2g` or `vk5l-s12349d-r4c1-sw2g`); the library's content (`p_library_sha256`) does not change.
+
+The 19 rows of sw2h are rows outside the bases of their families, declared in `hard-rows.tsv` by the routes_note suffix `; row outside the bases`. This commit changes `tools/sweep_data.py`, `tools/p_integral_area.py` and their tests: such a row is accepted only when declared (and the reverse rule holds); check an installed tree's sweep data with `tools/sweep_data.py check <tree>/p_integral/p-sweep-1-5 --declared datasets/<revision>/hard-rows.tsv`. Trees without such rows are checked as before.
+
 ## Seventh stage of the hard-terminal rows of the five-loop dataset (sw2g)
 
 [`datasets/vk5l-s12349d-r3c1-sw2g`](datasets/vk5l-s12349d-r3c1-sw2g/README.md) adds to `vk5l-s12349d-r3c1-sw2f` 1 row of hard terminals (1 family; the per-row list `hard-rows.tsv` names each row's route and value check); every row of `vk5l-s12349d-r3c1-sw2f` is unchanged. Release `data-5l-vk5l-s12349d-r3c1-sw2g`; installed as its own new read-only directory (`install_sweep_data.py`).

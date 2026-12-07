@@ -170,7 +170,7 @@ def keys_exactly(value, keys, where, optional=()):
 
 
 def check_powers(powers, slots, where):
-    if not isinstance(powers, list) or len(powers) != slots or not all(isinstance(p, int) for p in powers):
+    if not isinstance(powers, list) or len(powers) != slots or not all(type(p) is int for p in powers):
         raise ValueError(f"{where}: {powers!r} is not a list of {slots} powers")
 
 
@@ -200,7 +200,62 @@ def check_basis(path, d):
     return basis
 
 
-def check_masters(path, identity, family, terminals, d):
+# The per-row list of a dataset (hard-rows.tsv) declares a row outside the bases of its family by this exact suffix of its cell
+# routes_note (fixed 2026-12-06; it never changes in later stages).
+OUTSIDE_SUFFIX = "; row outside the bases"
+# a byte a per-row list may not hold: anything but printable ASCII, TAB and LF, and the double quote
+LIST_BYTE = re.compile(rb'[^\x09\x0a\x20-\x7e]|"')
+
+
+def declared_outside(path):
+    """The (family, terminal) pairs that a dataset's per-row list (hard-rows.tsv) declares as rows outside the bases: its lines
+    whose cell routes_note ends with OUTSIDE_SUFFIX. A list without the column routes_note declares nothing. Read strictly: as
+    bytes; only printable ASCII, TAB and LF, and no double quote; lines split on LF only; no column named twice; every terminal
+    cell is exactly json.dumps(key, separators=(",", ":")) of a list of integers; one line per (family, terminal)."""
+    raw = Path(path).read_bytes()
+    bad = LIST_BYTE.search(raw)
+    if bad:
+        raise ValueError(f"{path}: byte {raw[bad.start()]:#04x} at offset {bad.start()}: a per-row list holds only printable "
+                         "ASCII, TAB and LF, and no double quote")
+    lines = raw.decode("ascii").split("\n")
+    if lines[-1] == "":
+        lines.pop()
+    if not lines:
+        raise ValueError(f"{path}: empty")
+    head = lines[0].split("\t")
+    if len(set(head)) != len(head):
+        raise ValueError(f"{path}: the header names a column twice")
+    if "family" not in head or "terminal" not in head:
+        raise ValueError(f"{path}: no columns family and terminal")
+    family, terminal = head.index("family"), head.index("terminal")
+    note = head.index("routes_note") if "routes_note" in head else None
+    seen, declared = set(), set()
+    for number, line in enumerate(lines[1:], 2):
+        cells = line.split("\t")
+        if len(cells) != len(head):
+            raise ValueError(f"{path}: line {number} has {len(cells)} cells, the header {len(head)}")
+        try:
+            key = json.loads(cells[terminal])
+        except ValueError:
+            key = None
+        if (not isinstance(key, list) or not all(type(p) is int for p in key)
+                or json.dumps(key, separators=(",", ":")) != cells[terminal]):
+            raise ValueError(f"{path}: line {number}: terminal {cells[terminal]!r} is not a list of integers as "
+                             "json.dumps(key, separators=(',', ':')) writes it")
+        pair = (cells[family], tuple(key))
+        if pair in seen:
+            raise ValueError(f"{path}: line {number}: a second line for {cells[family]} {cells[terminal]}")
+        seen.add(pair)
+        if note is not None and cells[note].endswith(OUTSIDE_SUFFIX):
+            declared.add(pair)
+    return declared
+
+
+def check_masters(path, identity, family, terminals, d, slots=None, declaration=None):
+    """The rows of a family; returns (terminals with rows, number of rows outside the bases). A row of a key outside every
+    basis of the family is accepted only when the dataset's per-row list declares it (`declaration()`: its (family,
+    terminal) pairs and the refusal's wording, parsed at the first such row) and it has the family's arity (`slots`): RustRed takes a stored
+    row by key for every terminal a reduction ends on (where no stored basis covers a request, the driver's own terminals)."""
     masters = read_json(path)
     keys_exactly(masters, ("schema", "digest", "library", "family", "rows"), path.name)
     if masters["schema"] != MASTERS_SCHEMA:
@@ -208,13 +263,18 @@ def check_masters(path, identity, family, terminals, d):
     if masters["library"] != identity or masters["family"] != family:
         raise ValueError(f"{path}: rows of {masters['family']} in another library, not of {family} in the index's")
     rows = set()
+    outside = 0
     for row in masters["rows"]:
         keys_exactly(row, ("terminal", "dimension", "terms", "conditions", "outside"), f"{path}: row")
         terminal = tuple(row["terminal"])
         if terminal in rows:
             raise ValueError(f"{path}: the terminal {list(terminal)} has two rows")
         if terminal not in terminals:
-            raise ValueError(f"{path}: the terminal {list(terminal)} is not one of a basis")
+            declared, why = declaration() if declaration is not None else (frozenset(), "")
+            if (family, terminal) not in declared or slots is None:
+                raise ValueError(f"{path}: the terminal {list(terminal)} is not one of a basis{why}")
+            check_powers(row["terminal"], slots, f"{path}: declared row outside the bases")
+            outside += 1
         rows.add(terminal)
         for term in row["terms"]:
             keys_exactly(term, ("basis", "tag", "coefficient"), f"{path}: term")
@@ -227,7 +287,7 @@ def check_masters(path, identity, family, terminals, d):
             check_fraction(term["coefficient"], "1", d, f"{path}: row of {list(terminal)}")
         for condition in row["conditions"]:
             check_fraction(condition, "1", d, f"{path}: condition of {list(terminal)}")
-    return rows
+    return rows, outside
 
 
 def check_result(path, entry, terminals, d):
@@ -263,8 +323,24 @@ def check_result(path, entry, terminals, d):
             check_fraction(numerator, denominator, d, f"{path}: sum {total['label']!r}, terminal {terminal}")
 
 
-def check(directory, identity=None, *, seed=None):
-    """Check a directory of sweep data; returns {"families", "results", "files", "bytes"}."""
+def check(directory, identity=None, *, seed=None, declared=None):
+    """Check a directory of sweep data; returns {"families", "results", "files", "bytes", "rows_outside_bases"}.
+    `declared`: the path of the dataset's own per-row list (hard-rows.tsv), or a callable returning (that path or None,
+    why there is none). It is looked up and read ONLY when a row outside the bases is met: a tree without such rows is
+    checked exactly as without it. A masters row outside the bases is accepted only when the list declares it
+    (routes_note ends with OUTSIDE_SUFFIX); once the list is read, a declared line for a family the data do not hold, on a
+    terminal of a basis, or whose row the data do not hold, is refused."""
+    lazy = {}
+
+    def declaration():
+        if "set" not in lazy:
+            source, reason = declared() if callable(declared) else (declared, "")
+            lazy["set"] = declared_outside(source) if source is not None else frozenset()
+            lazy["why"] = (" and the dataset's per-row list does not declare it" if source is not None
+                           else " and no per-row list declares it" + (f" ({reason})" if reason else ""))
+        return lazy["set"], lazy["why"]
+
+    outside_rows, family_terminals, family_rows = {}, {}, {}
     directory = Path(directory)
     d = random.Random(seed).randrange(1 << 20, PRIME)
     index = read_json(directory / INDEX)
@@ -280,6 +356,7 @@ def check(directory, identity=None, *, seed=None):
         if not HEX64.fullmatch(family["slots"]) or not family["bases"]:
             raise ValueError(f"{INDEX}: family {family['family']!r} has no slots digest or no basis")
         terminals = set()
+        arities = set()
         for file in family["bases"]:
             keys_exactly(file, ("file", "digest"), f"{INDEX}: file")
             listed.add(plain(file["file"]))
@@ -290,16 +367,33 @@ def check(directory, identity=None, *, seed=None):
                 raise ValueError(f"{file['file']}: a basis of {basis['family']['name']}")
             bases[file["digest"]] = (family["family"], basis["terminals"])
             terminals |= {tuple(terminal) for terminal in basis["terminals"]}
+            arities.add(len(basis["family"]["slots"]))
+        if len(arities) != 1:
+            raise ValueError(f"{INDEX}: the bases of {family['family']} have arities {sorted(arities)}")
+        family_terminals[family["family"]] = terminals
         covered = set()
         for file in family["masters"]:
             keys_exactly(file, ("file", "digest"), f"{INDEX}: file")
             listed.add(plain(file["file"]))
-            rows = check_masters(directory / file["file"], index["library"], family["family"], terminals, d)
+            rows, outside = check_masters(directory / file["file"], index["library"], family["family"], terminals, d,
+                                          slots=next(iter(arities)), declaration=declaration)
+            if outside:
+                outside_rows[family["family"]] = outside_rows.get(family["family"], 0) + outside
             if not HEX64.fullmatch(file["digest"]) or read_json(directory / file["file"])["digest"] != file["digest"]:
                 raise ValueError(f"{file['file']}: no content digest or another digest than the index's")
             if rows & covered:
                 raise ValueError(f"{file['file']}: terminals with rows in another file too")
             covered |= rows
+        family_rows[family["family"]] = covered
+    for name, key in sorted(lazy.get("set", ())):  # the reverse rules, once the list was read
+        if name not in family_terminals:
+            raise ValueError(f"the per-row list declares a row outside the bases for {name}, a family the data do not hold")
+        if key in family_terminals[name]:
+            raise ValueError(f"{name}: the per-row list declares a row outside the bases for a terminal of a basis: "
+                             f"{list(key)}")
+        if key not in family_rows[name]:
+            raise ValueError(f"{name}: the per-row list declares rows outside the bases that the data do not hold: "
+                             f"{list(key)}")
     digests = set()
     for entry in index["results"]:
         keys_exactly(entry, ("digest", "family", "file", "sums", "basis"), f"{INDEX}: result")
@@ -318,7 +412,8 @@ def check(directory, identity=None, *, seed=None):
                          f"missing {sorted(listed - actual)[:3]})")
     return {"families": [family["family"] for family in index["families"]],
             "results": len(index["results"]), "files": len(actual),
-            "bytes": sum((directory / name).stat().st_size for name in actual)}
+            "bytes": sum((directory / name).stat().st_size for name in actual),
+            "rows_outside_bases": outside_rows}
 
 
 ADDITION_SCHEMA = "vakint.external-data.sweep-data-addition.v1"
@@ -575,12 +670,21 @@ def main():
     checking = commands.add_parser("check")
     checking.add_argument("directory", type=Path)
     checking.add_argument("--identity")
+    checking.add_argument("--declared", type=Path,
+                          help="the dataset's per-row list (hard-rows.tsv): its lines whose routes_note ends with "
+                               "'; row outside the bases' declare rows outside the bases")
     commands.add_parser("datasets")
     arguments = parser.parse_args()
     if arguments.command == "datasets":
         print(json.dumps({"sweep_data_additions": validate_datasets(Path(__file__).resolve().parents[1])}))
         return
-    report = check(arguments.directory, arguments.identity)
+    try:
+        report = check(arguments.directory, arguments.identity, declared=arguments.declared)
+    except ValueError as error:
+        hint = ("; a row outside the bases is accepted only with --declared <the dataset's hard-rows.tsv>"
+                if "is not one of a basis" in str(error) and arguments.declared is None else "")
+        print(f"REFUSED: {error}{hint}", file=sys.stderr)
+        return 1
     print(json.dumps(report))
 
 

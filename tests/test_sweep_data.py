@@ -109,6 +109,104 @@ class SweepDataTest(unittest.TestCase):
              lambda value: value["relations"][0]["terms"].append([2, "1", "1"]))
         self.refused("names terminal 2")
 
+    def outside_row(self, terminal):
+        edit(self.data / "P1L/masters.json", lambda value: value["rows"].append(
+            {"terminal": terminal, "dimension": 1, "conditions": [], "outside": [],
+             "terms": [{"basis": {"master": "b1"}, "tag": [], "coefficient": "(d-4)/(2)"}]}))
+
+    def rows_list(self, *lines, family="P1L"):
+        """A per-row list: (terminal, routes_note[, family]) per line."""
+        path = self.root / "hard-rows.tsv"
+        path.write_text("release\tfamily\tterminal\troutes\troutes_note\n" + "".join(
+            f"sw\t{(line[2] if len(line) > 2 else family)}\t{json.dumps(line[0], separators=(',', ':'))}\t2\t{line[1]}\n"
+            for line in lines))
+        return path
+
+    OUTSIDE = "partial: same tables at every level; row outside the bases"
+
+    def refused_with(self, declared, text):
+        with self.assertRaises(ValueError) as caught:
+            sweep_data.check(self.data, IDENTITY, declared=declared)
+        self.assertIn(text, str(caught.exception))
+
+    def test_a_declared_row_outside_the_bases_is_accepted(self):
+        # RustRed takes a stored row by key for every terminal a reduction ends on (the driver's own where no stored
+        # basis covers a request); the dataset's own per-row list declares such a row by the routes_note suffix
+        self.outside_row([1, 3])
+        report = sweep_data.check(self.data, IDENTITY,
+                                  declared=self.rows_list(([1, 3], self.OUTSIDE), ([1, 1], "-")))
+        self.assertEqual(report["rows_outside_bases"], {"P1L": 1})
+        self.assertEqual(sweep_data.check(directory(self.root / "plain"), IDENTITY)["rows_outside_bases"], {})
+
+    def test_an_undeclared_row_outside_the_bases_is_refused(self):
+        self.outside_row([1, 3])
+        self.refused("is not one of a basis")
+        self.refused_with(self.rows_list(([1, 3], "partial: same tables at every level")), "is not one of a basis")
+        self.refused_with(self.rows_list(([1, 4], self.OUTSIDE)), "does not declare it")
+
+    def test_a_declared_row_outside_the_bases_of_another_arity_is_refused(self):
+        self.outside_row([1, 3, 1])
+        self.refused_with(self.rows_list(([1, 3, 1], self.OUTSIDE)), "is not a list of 2 powers")
+
+    def test_the_suffix_on_a_terminal_of_a_basis_is_refused(self):
+        self.outside_row([1, 3])
+        self.refused_with(self.rows_list(([1, 3], self.OUTSIDE), ([2, 1], self.OUTSIDE)), "for a terminal of a basis")
+
+    def test_a_declared_row_outside_the_bases_the_data_do_not_hold_is_refused(self):
+        self.outside_row([1, 3])
+        self.refused_with(self.rows_list(([1, 3], self.OUTSIDE), ([1, 5], self.OUTSIDE)), "that the data do not hold")
+
+    def test_only_the_exact_suffix_declares(self):
+        self.outside_row([1, 3])
+        for note in ("row outside the bases; partial: same tables at every level",
+                     "partial: same tables at every level; row outside the bases.", "partial: row outside the bases",
+                     "partial: same tables at every level;row outside the bases"):
+            self.refused_with(self.rows_list(([1, 3], note)), "is not one of a basis")
+
+    def test_the_declaration_names_the_family(self):
+        self.outside_row([1, 3])
+        self.refused_with(self.rows_list(([1, 3], self.OUTSIDE, "P2L")), "does not declare it")
+
+    def test_a_suffix_line_for_an_absent_family_is_refused(self):
+        self.outside_row([1, 3])
+        self.refused_with(self.rows_list(([1, 3], self.OUTSIDE), ([1, 1], self.OUTSIDE, "P2L")),
+                          "a family the data do not hold")
+
+    def test_a_list_without_routes_note_declares_nothing(self):
+        path = self.root / "old-list.tsv"
+        path.write_text("release\tfamily\tterminal\nsw\tP1L\t[1,3]\n")
+        self.assertEqual(sweep_data.declared_outside(path), set())
+        self.outside_row([1, 3])
+        self.refused_with(path, "does not declare it")
+
+    def test_the_list_is_read_only_when_a_row_outside_the_bases_is_met(self):
+        path = self.root / "garbage.tsv"
+        path.write_bytes(b"\xff\x00 not a list")
+        self.assertEqual(sweep_data.check(self.data, IDENTITY, declared=path)["rows_outside_bases"], {})
+        looked = []
+        sweep_data.check(self.data, IDENTITY, declared=lambda: looked.append(1) or (None, "x"))
+        self.assertEqual(looked, [])
+        self.outside_row([1, 3])
+        self.refused_with(lambda: (None, "no checkout"), "no per-row list declares it (no checkout)")
+
+    def test_the_list_reader_is_strict(self):
+        head = "release\tfamily\tterminal\troutes\troutes_note\n"
+        good = head + "sw\tP1L\t[1,3]\t2\tpartial: same tables at every level; row outside the bases\n"
+        path = self.root / "strict.tsv"
+        path.write_text(good)
+        self.assertEqual(sweep_data.declared_outside(path), {("P1L", (1, 3))})
+        for bad in (good.replace("partial", "partiel\u00e9"), good.replace("partial", "\"partial\""),
+                    good.replace("\n", "\r\n"), head.replace("routes\t", "routes_note\t") + good.split("\n", 1)[1],
+                    good.replace("[1,3]", "[1, 3]"), good.replace("[1,3]", "[true,3]"), good.replace("[1,3]", "[1.0,3]"),
+                    good + good.split("\n", 1)[1]):
+            path.write_bytes(bad.encode())
+            with self.assertRaises(ValueError):
+                sweep_data.declared_outside(path)
+
+    def test_powers_are_integers(self):
+        with self.assertRaises(ValueError):
+            sweep_data.check_powers([1, True], 2, "here")
+
     def test_rows_of_another_library_are_refused(self):
         edit(self.data / "P1L/masters.json", lambda value: value.update(library="other"))
         self.refused("another library")
@@ -164,6 +262,58 @@ class AreaTest(unittest.TestCase):
         package = self.root / "package"
         p_integral_area.stage_library(package, root=self.root, replace=True)
         self.assertEqual(len(p_integral_area.validate(self.root).sweeps), 1)
+
+    def outside_rows(self):
+        """A row outside the basis in the data and the per-row list that declares it (the suffix)."""
+        edit(self.data / "P1L/masters.json", lambda value: value["rows"].append(
+            {"terminal": [1, 3], "dimension": 1, "conditions": [], "outside": [],
+             "terms": [{"basis": {"master": "b1"}, "tag": [], "coefficient": "(d-4)/(2)"}]}))
+        rows = self.root / "hard-rows.tsv"
+        rows.write_text("release\tfamily\tterminal\troutes\troutes_note\n"
+                        "sw\tP1L\t[1,3]\t2\tpartial: same tables at every level; row outside the bases\n")
+        return rows
+
+    def repository(self, area_manifest, rows):
+        """A checkout holding one revision: its area manifest copy and its per-row list."""
+        revision = self.root / "repo/datasets/rev-x"
+        revision.mkdir(parents=True)
+        shutil.copyfile(area_manifest, revision / "p_integral-manifest.json")
+        shutil.copyfile(rows, revision / "hard-rows.tsv")
+        return self.root / "repo"
+
+    def test_an_installed_tree_whose_revision_the_repository_holds_is_accepted(self):
+        rows = self.outside_rows()
+        p_integral_area.stage_sweep_data(self.data, "p-library-1-1", root=self.root, declared=rows)
+        repo = self.repository(self.root / "p_integral/manifest.json", rows)
+        self.assertEqual(len(p_integral_area.validate(self.root, repository=repo).sweeps), 1)
+
+    def test_an_installed_tree_without_its_revision_is_refused(self):
+        rows = self.outside_rows()
+        p_integral_area.stage_sweep_data(self.data, "p-library-1-1", root=self.root, declared=rows)
+        other = self.root / "another-manifest.json"
+        other.write_text("{}\n")
+        for repo, why in ((self.repository(other, rows), "has the sha256"), (self.root / "nowhere", "outside a repository")):
+            with self.assertRaises(ValueError) as caught:
+                p_integral_area.validate(self.root, repository=repo)
+            self.assertIn("a checkout of this repository that holds its revision", str(caught.exception))
+            self.assertIn(why, str(caught.exception))
+
+    def test_revisions_that_disagree_on_the_declaration_are_refused(self):
+        rows = self.outside_rows()
+        p_integral_area.stage_sweep_data(self.data, "p-library-1-1", root=self.root, declared=rows)
+        repo = self.repository(self.root / "p_integral/manifest.json", rows)
+        other = repo / "datasets/rev-y"
+        other.mkdir()
+        shutil.copyfile(self.root / "p_integral/manifest.json", other / "p_integral-manifest.json")
+        (other / "hard-rows.tsv").write_text("release\tfamily\tterminal\troutes\troutes_note\nsw\tP1L\t[1,3]\t2\t-\n")
+        with self.assertRaises(ValueError) as caught:
+            p_integral_area.validate(self.root, repository=repo)
+        self.assertIn("declare different rows outside the bases", str(caught.exception))
+
+    def test_rows_outside_the_bases_are_not_staged_without_their_declaration(self):
+        self.outside_rows()
+        with self.assertRaises(ValueError):
+            p_integral_area.stage_sweep_data(self.data, "p-library-1-1", root=self.root)
 
     def test_damaged_or_unlisted_files_are_refused(self):
         p_integral_area.stage_sweep_data(self.data, "p-library-1-1", root=self.root)

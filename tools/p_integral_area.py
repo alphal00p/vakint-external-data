@@ -50,7 +50,7 @@ Commands:
                                    copy a RustRed p library directory (its library.json gives
                                    schema, identity and scope) to p_integral/p-library-<a>-<b>/
                                    and list it; refuses an existing one unless --replace
-  stage-sweep-data --data DIR --library p-library-<a>-<b> [--replace]
+  stage-sweep-data --data DIR --library p-library-<a>-<b> [--replace] [--declared HARD_ROWS_TSV]
                                    copy a directory of sweep data (its INDEX.json names the library
                                    identity, which must be that listed library's) to
                                    p_integral/p-sweep-<a>-<b>/ and list it under `sweep_data`
@@ -105,6 +105,14 @@ SWEEP_KEY = "sweep_data"
 SWEEP_DIRECTORY = re.compile(r"p-sweep-(?P<a>[1-9])-(?P<b>[1-9])")
 SWEEP_KEYS = {"directory", "schema", "library", "identity", "files"}
 SWEEP_SCHEMAS = {sweep_data.DATA_SCHEMA}  # schemas of sweep data this tool reads
+# The checkout this tool runs from: its datasets/<revision>/ describe the released states. A row of sweep data outside the bases
+# of its family is accepted only when the per-row list of its revision declares it (tools/sweep_data.py, OUTSIDE_SUFFIX); for
+# an installed tree that revision is found by the sha256 of the installed area manifest only (declaration_of).
+REPOSITORY = ROOT
+OUTSIDE_HELP = ("a row outside the bases of its family is accepted only when the per-row list (hard-rows.tsv) of its revision "
+                "declares it (its routes_note ends with \"" + sweep_data.OUTSIDE_SUFFIX + "\"); to check the sweep data of an "
+                "installed tree that holds such rows, use a checkout of this repository that holds its revision and run "
+                "tools/sweep_data.py check <tree>/p_integral/p-sweep-<a>-<b> --declared datasets/<revision>/hard-rows.tsv")
 LIBRARY_DESCRIPTION = "library.json"
 LIBRARY_SCHEMAS = {"rustred.p-owner-library.v1"}  # P_LIBRARY_SCHEMA values this tool reads
 ADAPTER = "propagator-library"
@@ -287,7 +295,29 @@ def check_library(area, entry):
     return report, None
 
 
-def check_sweep(area, entry, libraries):
+def declaration_of(area_manifest, repository):
+    """The per-row list declaring the rows outside the bases of an installed tree: the hard-rows.tsv of `repository`'s
+    datasets/<revision>/ whose p_integral-manifest.json has the sha256 of `area_manifest`, found by that sha256 ONLY (never
+    from a path or a name). Returns (its path, "") or (None, why there is none)."""
+    datasets = Path(repository) / "datasets"
+    if not datasets.is_dir():
+        return None, f"this tool runs outside a repository checkout ({repository} holds no datasets/)"
+    want = digest(area_manifest)
+    hits = sorted(path.parent for path in datasets.glob("*/p_integral-manifest.json") if digest(path) == want)
+    if not hits:
+        return None, (f"no datasets/<revision>/p_integral-manifest.json of {repository} has the sha256 {want} of the "
+                      f"installed area manifest")
+    lists = [hit / "hard-rows.tsv" for hit in hits if (hit / "hard-rows.tsv").is_file()]
+    if not lists:
+        return None, f"the revisions {[hit.name for hit in hits]} with this area manifest declare no rows (no hard-rows.tsv)"
+    first = sweep_data.declared_outside(lists[0])
+    if any(sweep_data.declared_outside(path) != first for path in lists[1:]):
+        raise ValueError(f"the revisions {[path.parent.name for path in lists]} share the installed area manifest but "
+                         "declare different rows outside the bases")
+    return lists[0], ""
+
+
+def check_sweep(area, entry, libraries, rows_list=None, lookup=None):
     """Check one `sweep_data` entry against its directory and the listed `libraries` ({directory: entry});
     returns (its report, a note or None)."""
     if not isinstance(entry, dict) or set(entry) != SWEEP_KEYS:
@@ -316,7 +346,13 @@ def check_sweep(area, entry, libraries):
     if not report["supported"]:
         return report, (f"sweep data {directory}: schema {schema!r} is not one this tool reads "
                         f"({sorted(SWEEP_SCHEMAS)}); its files are checked, its contents are not")
-    content = sweep_data.check(base, entry["identity"])
+    try:
+        # the declaration is looked up (lookup: a callable) only when a row outside the bases is met
+        content = sweep_data.check(base, entry["identity"], declared=rows_list if rows_list is not None else lookup)
+    except ValueError as error:
+        if rows_list is None and "is not one of a basis" in str(error):
+            raise ValueError(f"{error}. {OUTSIDE_HELP}") from None
+        raise
     report["families"], report["results"] = content["families"], content["results"]
     return report, None
 
@@ -345,8 +381,10 @@ class AreaReport:
             yield f"note: {note}"
 
 
-def validate(root=ROOT):
-    """Validate the area of `root`; returns its AreaReport (empty without an area)."""
+def validate(root=ROOT, *, repository=None, rows_list=None):
+    """Validate the area of `root`; returns its AreaReport (empty without an area). Sweep data are checked with the
+    per-row list `rows_list` (a maker's own, when it stages) or else the one found for the area manifest's sha256 in
+    `repository` (default: the checkout this tool runs from)."""
     root = Path(root)
     manifest = read_json(root / "manifest.json")
     area = root / AREA
@@ -378,6 +416,7 @@ def validate(root=ROOT):
         raise ValueError(f"{AREA}/manifest.json libraries is not a list")
     report = AreaReport()
     library_files = set()
+    lookup = ""
     for entry in declared["libraries"]:
         library, note = check_library(area, entry)
         if library["directory"] in {other["directory"] for other in report.libraries}:
@@ -390,7 +429,9 @@ def validate(root=ROOT):
         raise ValueError(f"{AREA}/manifest.json {SWEEP_KEY} is not a list")
     listed = {entry["directory"]: entry for entry in declared["libraries"]}
     for entry in sweeps:
-        sweep, note = check_sweep(area, entry, listed)
+        lookup = None if rows_list is not None else (
+            lambda: declaration_of(area_manifest, REPOSITORY if repository is None else repository))
+        sweep, note = check_sweep(area, entry, listed, rows_list, lookup)
         if sweep["directory"] in {other["directory"] for other in report.sweeps}:
             raise ValueError(f"{AREA}/manifest.json lists {sweep['directory']} twice")
         report.sweeps.append(sweep)
@@ -522,8 +563,9 @@ def stage_library(package, root=ROOT, *, replace=False):
     return validate(root)
 
 
-def stage_sweep_data(data, library, root=ROOT, *, replace=False):
-    """Copy a directory of sweep data into the area next to the listed `library` and list it; returns the report."""
+def stage_sweep_data(data, library, root=ROOT, *, replace=False, declared=None):
+    """Copy a directory of sweep data into the area next to the listed `library` and list it; returns the report.
+    `declared`: the per-row list of the stage being made (its rows outside the bases), used before the copy and after it."""
     root, data = Path(root), Path(data)
     match = LIBRARY_DIRECTORY.fullmatch(library)
     entries = {entry["directory"]: entry for entry in listed_libraries(root)}
@@ -533,7 +575,7 @@ def stage_sweep_data(data, library, root=ROOT, *, replace=False):
     index = read_json(data / sweep_data.INDEX)
     if index.get("library") != identity:
         raise ValueError(f"{data}: bound to {index.get('library')!r}, not to {library} ({identity!r})")
-    sweep_data.check(data, identity)
+    sweep_data.check(data, identity, declared=declared)
     directory = f"p-sweep-{match['a']}-{match['b']}"
     sources = sorted(path for path in data.rglob("*") if path.is_file())
     check_file_rule({f"{directory}/{path.relative_to(data).as_posix()}": path.stat().st_size for path in sources})
@@ -549,7 +591,7 @@ def stage_sweep_data(data, library, root=ROOT, *, replace=False):
     sweeps.append({"directory": directory, "schema": index.get("schema"), "library": library,
                    "identity": identity, "files": files})
     write_area(root, list(entries.values()), sweeps)
-    return validate(root)
+    return validate(root, rows_list=declared)
 
 
 def main():
@@ -565,6 +607,7 @@ def main():
     sweep.add_argument("--data", required=True, type=Path)
     sweep.add_argument("--library", required=True)
     sweep.add_argument("--replace", action="store_true")
+    sweep.add_argument("--declared", type=Path, help="the per-row list (hard-rows.tsv) of the stage being made")
     commands.add_parser("validate")
     commands.add_parser("light-bytes")
     arguments = parser.parse_args()
@@ -577,7 +620,8 @@ def main():
     elif arguments.command == "stage-library":
         report = stage_library(arguments.package, replace=arguments.replace)
     elif arguments.command == "stage-sweep-data":
-        report = stage_sweep_data(arguments.data, arguments.library, replace=arguments.replace)
+        report = stage_sweep_data(arguments.data, arguments.library, replace=arguments.replace,
+                                  declared=arguments.declared)
     else:
         report = validate()
     print("\n".join(report.lines()))
