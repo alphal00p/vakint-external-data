@@ -3,6 +3,16 @@
 Release v0.4.0 (21 November 2026) is the current release and `data-latest` points to it.
 Earlier releases stay available unchanged.
 
+## Ninth stage of the hard-terminal rows of the five-loop dataset (sw2i)
+
+[`datasets/vk5l-s12349d-r3c1-sw2i`](datasets/vk5l-s12349d-r3c1-sw2i/README.md) adds to `vk5l-s12349d-r3c1-sw2h` 4 rows of hard terminals (2 families; the per-row list `hard-rows.tsv` names each row's route and value check); every row of `vk5l-s12349d-r3c1-sw2h` is unchanged. Release `data-5l-vk5l-s12349d-r3c1-sw2i`; installed as its own new read-only directory (`install_sweep_data.py`).
+
+[`datasets/vk5l-s12349d-r4c1-sw2i`](datasets/vk5l-s12349d-r4c1-sw2i/README.md) adds to `vk5l-s12349d-r4c1-sw2h` 4 rows of hard terminals (2 families; the per-row list `hard-rows.tsv` names each row's route and value check); every row of `vk5l-s12349d-r4c1-sw2h` is unchanged. Release `data-5l-vk5l-s12349d-r4c1-sw2i`; installed as its own new read-only directory (`install_sweep_data.py`).
+
+The series is add-only: a row, once released, never changes, and every later stage is a superset. Installing a keying's stage changes the data digest a campaign bound to that keying's `sw2h` stage pins (`vk5l-s12349d-r3c1-sw2h` or `vk5l-s12349d-r4c1-sw2h`); the library's content (`p_library_sha256`) does not change.
+
+The 4 rows of sw2i (3 of box 72, outside the bases of their family, declared by the routes_note suffix `; row outside the bases`; 1 of box 74, the last terminal of its bases) each have two routes that agree exactly (exactly equal terms; the box-72 lines are equal by value, not byte for byte). The stage changes no tool.
+
 ## The later hard-terminal rows on the r6 line (r6-sw2)
 
 [`datasets/vk5l-s12349d-r6-sw2`](datasets/vk5l-s12349d-r6-sw2/README.md) adds to `vk5l-s12349d-r6-sw1` the 24 rows that the r4c1 line first published in its stages
