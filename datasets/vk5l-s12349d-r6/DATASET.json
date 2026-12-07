@@ -1,0 +1,71 @@
+{
+ "schema": "vakint.external-data.dataset.v1",
+ "format_version": 1,
+ "revision": "vk5l-s12349d-r6",
+ "created_utc": "2026-12-06T01:50:03Z",
+ "codec": "gzip",
+ "level": 6,
+ "threads": 1,
+ "long": 0,
+ "part_bytes": 1900000000,
+ "archive": {
+  "name": "vk5l-s12349d-r6.tar.gz",
+  "bytes": 4334809380,
+  "sha256": "685fb156c1e62eb05deac9b5b2840244a2e5522ab1fba5d11a49b43a51ba8a37",
+  "members_root": "vk5l-s12349d-r6/"
+ },
+ "parts": [
+  {
+   "name": "vk5l-s12349d-r6.tar.gz.part-000",
+   "bytes": 1900000000,
+   "sha256": "c02f3ac4e527890c1ad67a842eb595a24ddb223067708f3fac8c2cbf46c5bb6d"
+  },
+  {
+   "name": "vk5l-s12349d-r6.tar.gz.part-001",
+   "bytes": 1900000000,
+   "sha256": "b2bb75d394bbfb6a918b59c9d0ef8b998e0b83b2295b81db465b1f5fd0a28143"
+  },
+  {
+   "name": "vk5l-s12349d-r6.tar.gz.part-002",
+   "bytes": 534809380,
+   "sha256": "db1b22013a26833ace054522c020d96ab66638e2715463c495f4928ba5a37874"
+  }
+ ],
+ "content": {
+  "files": 6949,
+  "bytes": 8978293653,
+  "files_sha256": "2bc95acb245b9a24d4838a6fb8b8111c897e492ca0c8866ae6c5299fdb0b4dcb",
+  "root_manifest_sha256": "afe57a1cab8eeae699ec0cabda8e55902cbbd5a31cdf16dfcb90636e28c163a2",
+  "area_manifest_sha256": "f4602bdd798036ab481b2c9e519a03b5633914ec3c6e96c9a8711de82ff1f794",
+  "base_version": "v0.4.0",
+  "loop_packs": {
+   "1L/manifest.json": "e0888c9cd0b009d82ae73a787d2e6e781261f8a14626af8c5961d1b9ffc88253",
+   "2L/manifest.json": "95f33c6ef1f63811a9ef609ff8c5ecfe4d62584dfb538bee52ec5c158dc9855d",
+   "3L/manifest.json": "dda9b2cadd4f34e32142ee9386b03a9e1f92bf8e561f9019f9b328a04120b038",
+   "4L/manifest.json": "5b46002a7a00cb56aa65ec55cf461e7460c85942996dd6c94690578256f9d35b",
+   "5L/manifest.json": "ad9e8e571b3dbdf98f78af5befef4a3c0c35abcd7ac00ae8e4565cb56c52df03"
+  }
+ },
+ "tools": {
+  "dataset_restore.sh": "69095c62a03a38d0b591f11f2c643423ea06a6cb10ce78256ca408b34abe5c6d",
+  "dataset_verify.sh": "0ab38d7c21042b68efe377b2deb59ae193d3dfa673cb0501759c4264cbe66fda",
+  "dataset_index.py": "c762676492480a3fcc373314b4e0bf786cff04be07dc338a6ef2e468bc16ae03",
+  "README.txt": "abee3bf257f701bf074a62a2841b9abf0c320c6b313b69957cba6c508aeecfd3"
+ },
+ "restore": {
+  "command": "bash dataset_restore.sh <this dataset dir> <vakint-external-data checkout at v0.4.0> --overlay   (bare revision directory: bash dataset_restore.sh <this dataset dir> <dir>)",
+  "manual": "sha256sum -c SHA256SUMS && cat vk5l-s12349d-r6.tar.gz.part-* | gzip -dc | tar -x -C <dest>   (then dirs 2777, files 666; over a checkout: tar -x --strip-components=1 -C <checkout>; one file: cat vk5l-s12349d-r6.tar.gz.part-* > vk5l-s12349d-r6.tar.gz, its sha256 = archive.sha256)",
+  "dirs_mode": "2777",
+  "files_mode": "666"
+ },
+ "made_by": {
+  "tool": "dataset_pack.sh + dataset_index.py (vakint-external-data dataset tools, DATASET.json format 1)",
+  "tar": "tar (GNU tar) 1.35",
+  "codec_version": "gzip 1.14",
+  "seconds": {
+   "file_sums": 19,
+   "pack": 304,
+   "checksums": 9
+  }
+ }
+}

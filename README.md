@@ -3,6 +3,23 @@
 Release v0.4.0 (21 November 2026) is the current release and `data-latest` points to it.
 Earlier releases stay available unchanged.
 
+## Five-loop dataset vk5l-s12349d-r6 (library revision vk5l-s12349d-r6) and its stored sweep data
+
+[`datasets/vk5l-s12349d-r6`](datasets/vk5l-s12349d-r6/README.md) is the five-loop p library `p-library-1-5` with the package revision `vk5l-s12349d-r6`:
+against `vk5l-s12349d-r4c1` it adds six terminals (ids 232-237, given by exact rows in `terminal-map.json`), the four owner tables
+that reach them and six catalogue rows, and it aligns the insertion owners' numerator bases (1,899 presentations re-presented by a
+tool). It is not an output of the library generator: the next revision is made on r6. Release `data-5l-vk5l-s12349d-r6`.
+
+[`datasets/vk5l-s12349d-r6-sw1`](datasets/vk5l-s12349d-r6-sw1/README.md) adds to it the stored sweep data of `vk5l-s12349d-r4c1-sw2e`, re-keyed to the r6
+identity with no row recomputed, and lists the 104 learn archives of the line (hosted by earlier releases). Release
+`data-5l-vk5l-s12349d-r6-sw1`.
+
+Install `vk5l-s12349d-r6` and `vk5l-s12349d-r6-sw1` in ONE step, before the first run on r6: the stored sweep data of the r4c1 line are bound to
+another identity, and next to the r6 library vakint ignores them (with a note) and computes through the tables.
+
+For a program that pins the library: `p_library_sha256` becomes `c70a9180a770b24dad6ec7e26ef6eea91ffa88b9d64c627fc0de3a9c8661d4ab`, the library path becomes `<new
+revision directory>/p_integral/p-library-1-5`, and the node-class files carry a new `# library:` line (re-issued for r6).
+
 ## Eighth stage of the hard-terminal rows of the five-loop dataset (sw2h)
 
 [`datasets/vk5l-s12349d-r3c1-sw2h`](datasets/vk5l-s12349d-r3c1-sw2h/README.md) adds to `vk5l-s12349d-r3c1-sw2g` 19 rows of hard terminals (3 families; the per-row list `hard-rows.tsv` names each row's route and value check); every row of `vk5l-s12349d-r3c1-sw2g` is unchanged. Release `data-5l-vk5l-s12349d-r3c1-sw2h`; installed as its own new read-only directory (`install_sweep_data.py`).
