@@ -310,6 +310,9 @@ def declaration_of(area_manifest, repository):
     lists = [hit / "hard-rows.tsv" for hit in hits if (hit / "hard-rows.tsv").is_file()]
     if not lists:
         return None, f"the revisions {[hit.name for hit in hits]} with this area manifest declare no rows (no hard-rows.tsv)"
+    if len(lists) != len(hits):
+        raise ValueError(f"the revisions {[hit.name for hit in hits]} share the installed area manifest but only "
+                         f"{[path.parent.name for path in lists]} hold a per-row list")
     first = sweep_data.declared_outside(lists[0])
     if any(sweep_data.declared_outside(path) != first for path in lists[1:]):
         raise ValueError(f"the revisions {[path.parent.name for path in lists]} share the installed area manifest but "

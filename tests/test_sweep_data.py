@@ -1,5 +1,6 @@
 import json
 import shutil
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -160,7 +161,9 @@ class SweepDataTest(unittest.TestCase):
         self.outside_row([1, 3])
         for note in ("row outside the bases; partial: same tables at every level",
                      "partial: same tables at every level; row outside the bases.", "partial: row outside the bases",
-                     "partial: same tables at every level;row outside the bases"):
+                     "partial: same tables at every level;row outside the bases",
+                     "partial: same tables at every level; Row outside the bases",
+                     "partial: same tables at every level; ROW OUTSIDE THE BASES"):
             self.refused_with(self.rows_list(([1, 3], note)), "is not one of a basis")
 
     def test_the_declaration_names_the_family(self):
@@ -179,15 +182,65 @@ class SweepDataTest(unittest.TestCase):
         self.outside_row([1, 3])
         self.refused_with(path, "does not declare it")
 
-    def test_the_list_is_read_only_when_a_row_outside_the_bases_is_met(self):
+    def test_a_list_given_explicitly_is_read_at_once(self):
+        # no row outside the bases in the tree: an explicitly given list is still read, strictly
         path = self.root / "garbage.tsv"
         path.write_bytes(b"\xff\x00 not a list")
-        self.assertEqual(sweep_data.check(self.data, IDENTITY, declared=path)["rows_outside_bases"], {})
+        self.refused_with(path, "a per-row list holds only printable ASCII")
+        with self.assertRaises(OSError):
+            sweep_data.check(self.data, IDENTITY, declared=self.root / "no-such-list.tsv")
+        # a list that declares no row outside the bases: the tree is checked as without it
+        report = sweep_data.check(self.data, IDENTITY, declared=self.rows_list(([1, 1], "-")))
+        self.assertEqual(report["rows_outside_bases"], {})
+
+    def test_an_older_tree_given_a_newer_list_is_refused(self):
+        # the tree holds no row outside the bases; a later revision's list declares one: the reverse rule refuses it
+        self.refused_with(self.rows_list(([1, 3], self.OUTSIDE)), "that the data do not hold")
+        self.refused_with(self.rows_list(([2, 1], self.OUTSIDE)), "for a terminal of a basis")
+        self.refused_with(self.rows_list(([1, 3], self.OUTSIDE, "P2L")), "a family the data do not hold")
+
+    def test_a_looked_up_list_is_read_only_when_a_row_outside_the_bases_is_met(self):
+        # the area tool's lookup of an installed tree's revision (a callable) stays lazy
         looked = []
         sweep_data.check(self.data, IDENTITY, declared=lambda: looked.append(1) or (None, "x"))
         self.assertEqual(looked, [])
         self.outside_row([1, 3])
         self.refused_with(lambda: (None, "no checkout"), "no per-row list declares it (no checkout)")
+
+    def test_a_key_cell_with_blanks_is_refused_by_design(self):
+        # K24: a key cell has ONE spelling, the compact list of integers; a list with any other spelling is refused whole,
+        # even where a reader that removes blanks would read the same key
+        path = self.root / "blanks.tsv"
+        path.write_text("release\tfamily\tterminal\troutes\troutes_note\n"
+                        f"sw\tP1L\t [1, 3] \t2\t{self.OUTSIDE}\n")
+        with self.assertRaises(ValueError) as caught:
+            sweep_data.declared_outside(path)
+        self.assertIn("a key cell has one spelling", str(caught.exception))
+        self.outside_row([1, 3])
+        self.refused_with(path, "the list is refused whole")
+
+    def test_a_cell_longer_than_csv_field_limit_is_refused(self):
+        self.outside_row([1, 3])
+        path = self.rows_list(([1, 3], self.OUTSIDE), ([1, 1], "x" * (sweep_data.LIST_CELL + 1)))
+        self.refused_with(path, "longer than 131072 characters")
+
+    def test_the_command_refuses_a_missing_list_in_one_line(self):
+        command = [sys.executable, "-I", str(Path(sweep_data.__file__)), "check", str(self.data), "--declared",
+                   str(self.root / "no-such-list.tsv")]
+        done = subprocess.run(command, capture_output=True, text=True)
+        self.assertEqual(done.returncode, 1)
+        self.assertTrue(done.stderr.startswith("REFUSED: ") and "Traceback" not in done.stderr, done.stderr)
+        self.assertEqual(done.stderr.count("\n"), 1)
+
+    def test_every_row_key_is_a_list_of_integers(self):
+        # a row of a basis terminal spelled [true, 1] is refused like any other key that is not of integers
+        edit(self.data / "P1L/masters.json", lambda value: value["rows"][0].update(terminal=[True, 1]))
+        self.refused("is not a list of 2 powers")
+
+    def test_a_key_named_twice_is_refused(self):
+        path = self.data / "P1L/masters.json"
+        path.write_text(path.read_text().replace('"dimension": 1', '"terminal": [2, 2], "dimension": 1', 1))
+        self.refused("an object names a key twice: ['terminal']")
 
     def test_the_list_reader_is_strict(self):
         head = "release\tfamily\tterminal\troutes\troutes_note\n"
@@ -309,6 +362,17 @@ class AreaTest(unittest.TestCase):
         with self.assertRaises(ValueError) as caught:
             p_integral_area.validate(self.root, repository=repo)
         self.assertIn("declare different rows outside the bases", str(caught.exception))
+
+    def test_revisions_that_share_the_area_manifest_but_not_a_list_are_refused(self):
+        rows = self.outside_rows()
+        p_integral_area.stage_sweep_data(self.data, "p-library-1-1", root=self.root, declared=rows)
+        repo = self.repository(self.root / "p_integral/manifest.json", rows)
+        other = repo / "datasets/rev-y"
+        other.mkdir()
+        shutil.copyfile(self.root / "p_integral/manifest.json", other / "p_integral-manifest.json")
+        with self.assertRaises(ValueError) as caught:
+            p_integral_area.validate(self.root, repository=repo)
+        self.assertIn("hold a per-row list", str(caught.exception))
 
     def test_rows_outside_the_bases_are_not_staged_without_their_declaration(self):
         self.outside_rows()

@@ -3,6 +3,25 @@
 Release v0.4.0 (21 November 2026) is the current release and `data-latest` points to it.
 Earlier releases stay available unchanged.
 
+## The later hard-terminal rows on the r6 line (r6-sw2)
+
+[`datasets/vk5l-s12349d-r6-sw2`](datasets/vk5l-s12349d-r6-sw2/README.md) adds to `vk5l-s12349d-r6-sw1` the 24 rows that the r4c1 line first published in its stages
+sw2f, sw2g and sw2h (19 of them rows outside the bases), bound to the identity of `vk5l-s12349d-r6`; every row of `vk5l-s12349d-r6-sw1` is
+unchanged. Its per-row list `hard-rows.tsv`, the first of the r6 line, holds the 76 rows of the series. Release `data-5l-vk5l-s12349d-r6-sw2`;
+installed as its own new read-only directory (`install_sweep_data.py`). Installing it changes the data digest a campaign bound to
+`vk5l-s12349d-r6-sw1` pins; the library's content (`p_library_sha256`) does not change.
+
+The stage r6-sw2 changes `tools/sweep_data.py`, `tools/p_integral_area.py` and their tests: a per-row list given explicitly
+(`python3 tools/sweep_data.py check <tree>/p_integral/p-sweep-1-5 --declared datasets/<revision>/hard-rows.tsv`, run from the
+checkout's top directory, or a maker's list) is read at once and its reverse rules always apply, so the list to give is that of the tree's own
+revision (a later revision's list, which declares rows the tree does not hold, is refused); a key cell of the list has one
+spelling, the compact list of integers (no blanks), and a list with any other spelling is refused whole; a missing list file is
+refused in one line; a JSON object of the sweep data that names a key twice is refused, and so is a row key that is not a list of
+integers of the family's arity. The area tool's lookup of an installed tree's revision stays lazy; revisions that share an installed
+area manifest but not a per-row list are refused. Published trees checked with
+their own lists keep their verdicts (the r4c1-sw2h, r3c1-sw2g and r6-sw1 trees: byte-identical reports; the rows of every earlier
+stage are a byte-identical subset of these).
+
 ## Five-loop dataset vk5l-s12349d-r6 (library revision vk5l-s12349d-r6) and its stored sweep data
 
 [`datasets/vk5l-s12349d-r6`](datasets/vk5l-s12349d-r6/README.md) is the five-loop p library `p-library-1-5` with the package revision `vk5l-s12349d-r6`:

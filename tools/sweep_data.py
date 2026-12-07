@@ -16,13 +16,17 @@ family name):
 
 The checks here: the inventory (exactly INDEX.json and the files it lists), schemas and keys, the digests the
 index records equal to the files' own, cross references (a result is on the terminals of its basis, masters
-rows of terminals of a basis, relation indices in range), and every coefficient read as a rational function of
+rows of terminals of a basis or rows outside the bases that the dataset's per-row list declares, relation indices
+in range), no JSON object naming a key twice, and every coefficient read as a rational function of
 `d` and evaluated at a random point modulo 2^61 - 1 (no zero denominator). The content digests themselves
 (blake3) are recomputed by RustRed when it reads the files (`rustred tangent-sweep-data verify`), and the values
 are checked against the engine before a release; the sha256 of every file is in the area manifest.
 
 Commands:
-  check DIR [--identity TEXT]      check a directory of sweep data; print its families, results and bytes
+  check DIR [--identity TEXT] [--declared LIST]
+                                   check a directory of sweep data; print its families, results and bytes;
+                                   LIST: the revision's own per-row list (datasets/<revision>/hard-rows.tsv), read
+                                   at once; it declares the rows outside the bases
   datasets                         check the descriptions of sweep-data additions in datasets/<revision>/
                                    (INDEX.json of schema vakint.external-data.sweep-data-addition.v1); also run by
                                    `tools/data.py validate`
@@ -48,9 +52,20 @@ HEX64 = re.compile(r"[0-9a-f]{64}")
 TOKEN = re.compile(r"\s*(?:(?P<number>[0-9]+)|(?P<name>[A-Za-z_][A-Za-z0-9_]*)|(?P<op>[-+*/^()]))")
 
 
+def one_spelling(pairs):
+    """A JSON object of the data names every key once (RustRed's reader refuses a key named twice as well)."""
+    names = [name for name, _ in pairs]
+    if len(set(names)) != len(names):
+        raise ValueError(f"an object names a key twice: {sorted({name for name in names if names.count(name) > 1})}")
+    return dict(pairs)
+
+
 def read_json(path):
     with open(path, encoding="utf-8") as stream:
-        return json.load(stream)
+        try:
+            return json.load(stream, object_pairs_hook=one_spelling)
+        except ValueError as error:
+            raise ValueError(f"{path}: {error}") from None
 
 
 class Expression:
@@ -205,13 +220,17 @@ def check_basis(path, d):
 OUTSIDE_SUFFIX = "; row outside the bases"
 # a byte a per-row list may not hold: anything but printable ASCII, TAB and LF, and the double quote
 LIST_BYTE = re.compile(rb'[^\x09\x0a\x20-\x7e]|"')
+# the longest cell of a per-row list: csv's default field_size_limit(), beyond which a csv reader of the list stops
+LIST_CELL = 131072
 
 
 def declared_outside(path):
     """The (family, terminal) pairs that a dataset's per-row list (hard-rows.tsv) declares as rows outside the bases: its lines
     whose cell routes_note ends with OUTSIDE_SUFFIX. A list without the column routes_note declares nothing. Read strictly: as
-    bytes; only printable ASCII, TAB and LF, and no double quote; lines split on LF only; no column named twice; every terminal
-    cell is exactly json.dumps(key, separators=(",", ":")) of a list of integers; one line per (family, terminal)."""
+    bytes; only printable ASCII, TAB and LF, and no double quote; lines split on LF only; no column named twice; no cell longer
+    than LIST_CELL characters; every terminal cell has ONE spelling, json.dumps(key, separators=(",", ":")) of a list of
+    integers (compact, no blanks: a list with any other spelling is refused whole, by design); one line per (family,
+    terminal)."""
     raw = Path(path).read_bytes()
     bad = LIST_BYTE.search(raw)
     if bad:
@@ -230,6 +249,9 @@ def declared_outside(path):
     family, terminal = head.index("family"), head.index("terminal")
     note = head.index("routes_note") if "routes_note" in head else None
     seen, declared = set(), set()
+    for number, line in enumerate(lines, 1):
+        if any(len(cell) > LIST_CELL for cell in line.split("\t")):
+            raise ValueError(f"{path}: line {number} has a cell longer than {LIST_CELL} characters (csv's field limit)")
     for number, line in enumerate(lines[1:], 2):
         cells = line.split("\t")
         if len(cells) != len(head):
@@ -240,8 +262,9 @@ def declared_outside(path):
             key = None
         if (not isinstance(key, list) or not all(type(p) is int for p in key)
                 or json.dumps(key, separators=(",", ":")) != cells[terminal]):
-            raise ValueError(f"{path}: line {number}: terminal {cells[terminal]!r} is not a list of integers as "
-                             "json.dumps(key, separators=(',', ':')) writes it")
+            raise ValueError(f"{path}: line {number}: terminal {cells[terminal]!r}: a key cell has one spelling, the compact "
+                             "list of integers json.dumps(key, separators=(',', ':')) writes (no blanks); the list is "
+                             "refused whole")
         pair = (cells[family], tuple(key))
         if pair in seen:
             raise ValueError(f"{path}: line {number}: a second line for {cells[family]} {cells[terminal]}")
@@ -254,7 +277,7 @@ def declared_outside(path):
 def check_masters(path, identity, family, terminals, d, slots=None, declaration=None):
     """The rows of a family; returns (terminals with rows, number of rows outside the bases). A row of a key outside every
     basis of the family is accepted only when the dataset's per-row list declares it (`declaration()`: its (family,
-    terminal) pairs and the refusal's wording, parsed at the first such row) and it has the family's arity (`slots`): RustRed takes a stored
+    terminal) pairs and the refusal's wording; a list given explicitly is parsed at once, a looked-up one at the first such row) and it has the family's arity (`slots`): RustRed takes a stored
     row by key for every terminal a reduction ends on (where no stored basis covers a request, the driver's own terminals)."""
     masters = read_json(path)
     keys_exactly(masters, ("schema", "digest", "library", "family", "rows"), path.name)
@@ -266,6 +289,8 @@ def check_masters(path, identity, family, terminals, d, slots=None, declaration=
     outside = 0
     for row in masters["rows"]:
         keys_exactly(row, ("terminal", "dimension", "terms", "conditions", "outside"), f"{path}: row")
+        if slots is not None:  # every row's key: a list of the family's arity, of integers (not true / false)
+            check_powers(row["terminal"], slots, f"{path}: row")
         terminal = tuple(row["terminal"])
         if terminal in rows:
             raise ValueError(f"{path}: the terminal {list(terminal)} has two rows")
@@ -325,11 +350,13 @@ def check_result(path, entry, terminals, d):
 
 def check(directory, identity=None, *, seed=None, declared=None):
     """Check a directory of sweep data; returns {"families", "results", "files", "bytes", "rows_outside_bases"}.
-    `declared`: the path of the dataset's own per-row list (hard-rows.tsv), or a callable returning (that path or None,
-    why there is none). It is looked up and read ONLY when a row outside the bases is met: a tree without such rows is
-    checked exactly as without it. A masters row outside the bases is accepted only when the list declares it
+    `declared`: the path of the revision's own per-row list (hard-rows.tsv), given explicitly, or a callable returning
+    (that path or None, why there is none). A path given explicitly is read at once (strictly; a missing file is refused)
+    and its reverse rules always apply; a callable (the area tool's lookup of an installed tree's revision) is called
+    only when a row outside the bases is met. A masters row outside the bases is accepted only when the list declares it
     (routes_note ends with OUTSIDE_SUFFIX); once the list is read, a declared line for a family the data do not hold, on a
-    terminal of a basis, or whose row the data do not hold, is refused."""
+    terminal of a basis, or whose row the data do not hold, is refused: so a tree given another (a later) revision's list
+    that declares rows it does not hold is refused."""
     lazy = {}
 
     def declaration():
@@ -339,6 +366,9 @@ def check(directory, identity=None, *, seed=None, declared=None):
             lazy["why"] = (" and the dataset's per-row list does not declare it" if source is not None
                            else " and no per-row list declares it" + (f" ({reason})" if reason else ""))
         return lazy["set"], lazy["why"]
+
+    if declared is not None and not callable(declared):
+        declaration()  # an explicitly given list: read at once, the reverse rules below always run
 
     outside_rows, family_terminals, family_rows = {}, {}, {}
     directory = Path(directory)
@@ -385,7 +415,7 @@ def check(directory, identity=None, *, seed=None, declared=None):
                 raise ValueError(f"{file['file']}: terminals with rows in another file too")
             covered |= rows
         family_rows[family["family"]] = covered
-    for name, key in sorted(lazy.get("set", ())):  # the reverse rules, once the list was read
+    for name, key in sorted(lazy.get("set", ())):  # the reverse rules: always for a list given explicitly, else once read
         if name not in family_terminals:
             raise ValueError(f"the per-row list declares a row outside the bases for {name}, a family the data do not hold")
         if key in family_terminals[name]:
@@ -671,8 +701,8 @@ def main():
     checking.add_argument("directory", type=Path)
     checking.add_argument("--identity")
     checking.add_argument("--declared", type=Path,
-                          help="the dataset's per-row list (hard-rows.tsv): its lines whose routes_note ends with "
-                               "'; row outside the bases' declare rows outside the bases")
+                          help="the revision's own per-row list (datasets/<revision>/hard-rows.tsv), read at once: its "
+                               "lines whose routes_note ends with '; row outside the bases' declare rows outside the bases")
     commands.add_parser("datasets")
     arguments = parser.parse_args()
     if arguments.command == "datasets":
@@ -680,8 +710,8 @@ def main():
         return
     try:
         report = check(arguments.directory, arguments.identity, declared=arguments.declared)
-    except ValueError as error:
-        hint = ("; a row outside the bases is accepted only with --declared <the dataset's hard-rows.tsv>"
+    except (ValueError, OSError) as error:  # OSError: e.g. a --declared file that does not exist (run from the checkout's top)
+        hint = ("; a row outside the bases is accepted only with --declared <the revision's own hard-rows.tsv>"
                 if "is not one of a basis" in str(error) and arguments.declared is None else "")
         print(f"REFUSED: {error}{hint}", file=sys.stderr)
         return 1
