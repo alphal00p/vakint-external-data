@@ -23,11 +23,19 @@ in range), no JSON object naming a key twice, and every coefficient read as a ra
 are checked against the engine before a release; the sha256 of every file is in the area manifest.
 
 Commands:
-  check DIR [--identity TEXT] [--declared LIST]
+  check DIR [--identity TEXT] [--declared LIST [--closures CLOSURES]]
                                    check a directory of sweep data; print its families, results and bytes;
                                    LIST: the revision's own per-row list (datasets/<revision>/hard-rows.tsv), read
-                                   at once; it declares the rows outside the bases
-  datasets                         check the descriptions of sweep-data additions in datasets/<revision>/
+                                   at once; it declares the rows outside the bases and the closed rows;
+                                   CLOSURES: the revision's closures file (datasets/<revision>/closures.tsv), needed
+                                   when the list declares closed rows (closed_rows.py)
+  replaced OLDER NEWER --stage STAGE --declared LIST --closures CLOSURES [--previous OLDLIST]
+                                   two trees of consecutive stages (each an installed tree's root or its
+                                   p_integral/p-sweep-1-5 directory): every row of OLDER is in NEWER byte-identical
+                                   (compact JSON text), except the rows whose closing clause names STAGE, each with
+                                   its declared old / new checksum and new = old - multiple x relation on every term,
+                                   exactly (rational arithmetic at two random rational d)
+  datasets                        check the descriptions of sweep-data additions in datasets/<revision>/
                                    (INDEX.json of schema vakint.external-data.sweep-data-addition.v1); also run by
                                    `tools/data.py validate`
 """
@@ -226,11 +234,20 @@ LIST_CELL = 131072
 
 def declared_outside(path):
     """The (family, terminal) pairs that a dataset's per-row list (hard-rows.tsv) declares as rows outside the bases: its lines
-    whose cell routes_note ends with OUTSIDE_SUFFIX. A list without the column routes_note declares nothing. Read strictly: as
-    bytes; only printable ASCII, TAB and LF, and no double quote; lines split on LF only; no column named twice; no cell longer
-    than LIST_CELL characters; every terminal cell has ONE spelling, json.dumps(key, separators=(",", ":")) of a list of
-    integers (compact, no blanks: a list with any other spelling is refused whole, by design); one line per (family,
-    terminal)."""
+    whose cell routes_note ends with OUTSIDE_SUFFIX. A list without the column routes_note declares nothing. Read strictly by
+    list_cells()."""
+    head, rows = list_cells(path)
+    if "routes_note" not in head:
+        return set()
+    family, terminal, note = head.index("family"), head.index("terminal"), head.index("routes_note")
+    return {(cells[family], tuple(json.loads(cells[terminal]))) for _, cells in rows if cells[note].endswith(OUTSIDE_SUFFIX)}
+
+
+def list_cells(path):
+    """The header and the (line number, cells) of a dataset's per-row list (hard-rows.tsv), read strictly: as bytes; only
+    printable ASCII, TAB and LF, and no double quote; lines split on LF only; no column named twice; no cell longer than LIST_CELL
+    characters; every terminal cell has ONE spelling, json.dumps(key, separators=(",", ":")) of a list of integers (compact, no
+    blanks: a list with any other spelling is refused whole, by design); one line per (family, terminal)."""
     raw = Path(path).read_bytes()
     bad = LIST_BYTE.search(raw)
     if bad:
@@ -247,8 +264,7 @@ def declared_outside(path):
     if "family" not in head or "terminal" not in head:
         raise ValueError(f"{path}: no columns family and terminal")
     family, terminal = head.index("family"), head.index("terminal")
-    note = head.index("routes_note") if "routes_note" in head else None
-    seen, declared = set(), set()
+    seen, rows = set(), []
     for number, line in enumerate(lines, 1):
         if any(len(cell) > LIST_CELL for cell in line.split("\t")):
             raise ValueError(f"{path}: line {number} has a cell longer than {LIST_CELL} characters (csv's field limit)")
@@ -269,9 +285,8 @@ def declared_outside(path):
         if pair in seen:
             raise ValueError(f"{path}: line {number}: a second line for {cells[family]} {cells[terminal]}")
         seen.add(pair)
-        if note is not None and cells[note].endswith(OUTSIDE_SUFFIX):
-            declared.add(pair)
-    return declared
+        rows.append((number, cells))
+    return head, rows
 
 
 def check_masters(path, identity, family, terminals, d, slots=None, declaration=None):
@@ -348,7 +363,7 @@ def check_result(path, entry, terminals, d):
             check_fraction(numerator, denominator, d, f"{path}: sum {total['label']!r}, terminal {terminal}")
 
 
-def check(directory, identity=None, *, seed=None, declared=None):
+def check(directory, identity=None, *, seed=None, declared=None, closures=None):
     """Check a directory of sweep data; returns {"families", "results", "files", "bytes", "rows_outside_bases"}.
     `declared`: the path of the revision's own per-row list (hard-rows.tsv), given explicitly, or a callable returning
     (that path or None, why there is none). A path given explicitly is read at once (strictly; a missing file is refused)
@@ -440,10 +455,17 @@ def check(directory, identity=None, *, seed=None, declared=None):
     if actual != listed:
         raise ValueError(f"{directory}: files differ from its index (extra {sorted(actual - listed)[:3]}, "
                          f"missing {sorted(listed - actual)[:3]})")
+    closed = 0
+    if declared is not None and not callable(declared):  # the closed rows the list declares (closed_rows.py): the stage's
+        closed_rows = _closed_rows()                      # closures file agrees with the list, the tree holds the new rows
+        decl, _, _ = closed_rows.check_closures(declared, closures)
+        closed = closed_rows.check_tree(directory, decl)
+    elif closures is not None:
+        raise ValueError("a closures file is checked together with its per-row list (--declared)")
     return {"families": [family["family"] for family in index["families"]],
             "results": len(index["results"]), "files": len(actual),
             "bytes": sum((directory / name).stat().st_size for name in actual),
-            "rows_outside_bases": outside_rows}
+            "rows_outside_bases": outside_rows, **({"closed_rows": closed} if closed else {})}
 
 
 ADDITION_SCHEMA = "vakint.external-data.sweep-data-addition.v1"
@@ -703,19 +725,53 @@ def main():
     checking.add_argument("--declared", type=Path,
                           help="the revision's own per-row list (datasets/<revision>/hard-rows.tsv), read at once: its "
                                "lines whose routes_note ends with '; row outside the bases' declare rows outside the bases")
+    checking.add_argument("--closures", type=Path,
+                          help="the revision's own closures file (datasets/<revision>/closures.tsv), with --declared, when the "
+                               "list declares closed rows")
+    replacing = commands.add_parser("replaced")
+    replacing.add_argument("older", type=Path, help="the older stage: an installed tree's root or its p_integral/p-sweep-1-5")
+    replacing.add_argument("newer", type=Path, help="the newer stage: an installed tree's root or its p_integral/p-sweep-1-5")
+    replacing.add_argument("--stage", required=True, help="the newer revision's stage name, as the closing clauses write it")
+    replacing.add_argument("--declared", type=Path, required=True, help="the newer revision's per-row list")
+    replacing.add_argument("--closures", type=Path, required=True, help="the newer revision's closures file")
+    replacing.add_argument("--previous", type=Path, help="the older revision's per-row list (routes unchanged)")
     commands.add_parser("datasets")
     arguments = parser.parse_args()
     if arguments.command == "datasets":
         print(json.dumps({"sweep_data_additions": validate_datasets(Path(__file__).resolve().parents[1])}))
         return
     try:
-        report = check(arguments.directory, arguments.identity, declared=arguments.declared)
+        if arguments.command == "replaced":
+            closed_rows = _closed_rows()
+            report = closed_rows.replaced(sweep_directory(arguments.older), sweep_directory(arguments.newer),
+                                          arguments.stage, arguments.declared, arguments.closures, arguments.previous)
+        else:
+            report = check(arguments.directory, arguments.identity, declared=arguments.declared, closures=arguments.closures)
     except (ValueError, OSError) as error:  # OSError: e.g. a --declared file that does not exist (run from the checkout's top)
         hint = ("; a row outside the bases is accepted only with --declared <the revision's own hard-rows.tsv>"
-                if "is not one of a basis" in str(error) and arguments.declared is None else "")
+                if "is not one of a basis" in str(error) and getattr(arguments, "declared", None) is None else "")
         print(f"REFUSED: {error}{hint}", file=sys.stderr)
         return 1
     print(json.dumps(report))
+
+
+def sweep_directory(path):
+    """The sweep-data directory named by `path`: the directory itself when it holds INDEX.json (a p-sweep-1-5 directory), else
+    `path`/p_integral/p-sweep-1-5 when that holds it (an installed tree's root); refused otherwise."""
+    path = Path(path)
+    for candidate in (path, path / "p_integral" / "p-sweep-1-5"):
+        if (candidate / INDEX).is_file():
+            return candidate
+    raise ValueError(f"{path}: neither a sweep-data directory (with {INDEX}) nor an installed tree's root (with p_integral/p-sweep-1-5/{INDEX})")
+
+
+def _closed_rows():
+    """The sibling module tools/closed_rows.py, also when this file runs under `python3 -I` (no script directory on sys.path)."""
+    here = str(Path(__file__).resolve().parent)
+    if here not in sys.path:
+        sys.path.insert(0, here)
+    import closed_rows
+    return closed_rows
 
 
 if __name__ == "__main__":

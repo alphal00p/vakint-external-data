@@ -3,6 +3,16 @@
 Release v0.4.0 (21 November 2026) is the current release and `data-latest` points to it.
 Earlier releases stay available unchanged.
 
+## Tenth stage of the hard-terminal rows of the five-loop dataset (sw2j)
+
+[`datasets/vk5l-s12349d-r3c1-sw2j`](datasets/vk5l-s12349d-r3c1-sw2j/README.md) adds to `vk5l-s12349d-r3c1-sw2i` 1 row of hard terminals (1 family; the per-row list `hard-rows.tsv` names each row's route and value check); every other row of `vk5l-s12349d-r3c1-sw2i` is unchanged, and 8 rows are CLOSED in place (`closures.tsv`). Release `data-5l-vk5l-s12349d-r3c1-sw2j`; installed as its own new read-only directory (`install_sweep_data.py`).
+
+[`datasets/vk5l-s12349d-r4c1-sw2j`](datasets/vk5l-s12349d-r4c1-sw2j/README.md) adds to `vk5l-s12349d-r4c1-sw2i` 1 row of hard terminals (1 family; the per-row list `hard-rows.tsv` names each row's route and value check); every other row of `vk5l-s12349d-r4c1-sw2i` is unchanged, and 8 rows are CLOSED in place (`closures.tsv`). Release `data-5l-vk5l-s12349d-r4c1-sw2j`; installed as its own new read-only directory (`install_sweep_data.py`).
+
+The series is add-only: a row, once released, never changes (except a row CLOSED once by a declared symmetry relation, in the list and the closures file), and every later stage is a superset. Installing a keying's stage changes the data digest a campaign bound to that keying's `sw2i` stage pins (`vk5l-s12349d-r3c1-sw2i` or `vk5l-s12349d-r4c1-sw2i`); the library's content (`p_library_sha256`) does not change.
+
+sw2j closes 8 published rows (boxes 69, 70, 72, 73, 74) by the symmetry relations R170 or V198: each is replaced in place, once, by `closed = shipped - multiple x relation`, the same function written without the unknown master orders of the published corner catalogue at the orders the entries need. A closed row's line in `hard-rows.tsv` carries the routes_note item `row closed by a symmetry relation` and ends with the clause `; closed in sw2j by <relation>: old <16 hex>, new <16 hex>`; the new cumulative asset `closures.tsv` lists each relation (terms, checksum, proof note) and each closed row (multiple, old and new checksums). The tools check it: `tools/sweep_data.py check --declared ... --closures ...` on a tree, and `tools/sweep_data.py replaced <older tree> <newer tree> --stage ... --declared ... --closures ... --previous ...` between two consecutive stages (each tree its installed root or its p-sweep-1-5 directory; every other row byte-identical; the identity exactly on every term). It also adds one box-75 row outside the bases.
+
 ## Ninth stage of the hard-terminal rows of the five-loop dataset (sw2i)
 
 [`datasets/vk5l-s12349d-r3c1-sw2i`](datasets/vk5l-s12349d-r3c1-sw2i/README.md) adds to `vk5l-s12349d-r3c1-sw2h` 4 rows of hard terminals (2 families; the per-row list `hard-rows.tsv` names each row's route and value check); every row of `vk5l-s12349d-r3c1-sw2h` is unchanged. Release `data-5l-vk5l-s12349d-r3c1-sw2i`; installed as its own new read-only directory (`install_sweep_data.py`).
