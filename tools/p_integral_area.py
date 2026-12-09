@@ -50,7 +50,7 @@ Commands:
                                    copy a RustRed p library directory (its library.json gives
                                    schema, identity and scope) to p_integral/p-library-<a>-<b>/
                                    and list it; refuses an existing one unless --replace
-  stage-sweep-data --data DIR --library p-library-<a>-<b> [--replace] [--declared HARD_ROWS_TSV]
+  stage-sweep-data --data DIR --library p-library-<a>-<b> [--replace] [--declared HARD_ROWS_TSV [--closures CLOSURES_TSV]]
                                    copy a directory of sweep data (its INDEX.json names the library
                                    identity, which must be that listed library's) to
                                    p_integral/p-sweep-<a>-<b>/ and list it under `sweep_data`
@@ -112,7 +112,8 @@ REPOSITORY = ROOT
 OUTSIDE_HELP = ("a row outside the bases of its family is accepted only when the per-row list (hard-rows.tsv) of its revision "
                 "declares it (its routes_note ends with \"" + sweep_data.OUTSIDE_SUFFIX + "\"); to check the sweep data of an "
                 "installed tree that holds such rows, use a checkout of this repository that holds its revision and run "
-                "tools/sweep_data.py check <tree>/p_integral/p-sweep-<a>-<b> --declared datasets/<revision>/hard-rows.tsv")
+                "tools/sweep_data.py check <tree>/p_integral/p-sweep-<a>-<b> --declared datasets/<revision>/hard-rows.tsv "
+                "[--closures datasets/<revision>/closures.tsv, for a revision whose list declares closed rows]")
 LIBRARY_DESCRIPTION = "library.json"
 LIBRARY_SCHEMAS = {"rustred.p-owner-library.v1"}  # P_LIBRARY_SCHEMA values this tool reads
 ADAPTER = "propagator-library"
@@ -320,9 +321,10 @@ def declaration_of(area_manifest, repository):
     return lists[0], ""
 
 
-def check_sweep(area, entry, libraries, rows_list=None, lookup=None):
+def check_sweep(area, entry, libraries, rows_list=None, lookup=None, closures=None):
     """Check one `sweep_data` entry against its directory and the listed `libraries` ({directory: entry});
-    returns (its report, a note or None)."""
+    returns (its report, a note or None). `closures`: the closures file that goes with `rows_list` (a stage whose list declares
+    closed rows). On the installed-area route (`lookup`) the revision's closures.tsv beside its hard-rows.tsv is used."""
     if not isinstance(entry, dict) or set(entry) != SWEEP_KEYS:
         raise ValueError(f"{AREA}/manifest.json {SWEEP_KEY} entry keys differ from {sorted(SWEEP_KEYS)}: {entry!r}")
     directory, schema, files = entry["directory"], entry["schema"], entry["files"]
@@ -351,12 +353,22 @@ def check_sweep(area, entry, libraries, rows_list=None, lookup=None):
                         f"({sorted(SWEEP_SCHEMAS)}); its files are checked, its contents are not")
     try:
         # the declaration is looked up (lookup: a callable) only when a row outside the bases is met
-        content = sweep_data.check(base, entry["identity"], declared=rows_list if rows_list is not None else lookup)
+        content = sweep_data.check(base, entry["identity"], declared=rows_list if rows_list is not None else lookup,
+                                   closures=closures if rows_list is not None else None)
+        if rows_list is None and lookup is not None:  # the installed-area route: the revision's closed rows, if it declares any
+            path, _ = lookup()
+            if path is not None:
+                closed_rows = sweep_data._closed_rows()
+                sibling = Path(path).parent / "closures.tsv"
+                decl, _, _ = closed_rows.check_closures(path, sibling if sibling.is_file() else None)
+                content["closed_rows"] = closed_rows.check_tree(base, decl) if decl else 0
     except ValueError as error:
         if rows_list is None and "is not one of a basis" in str(error):
             raise ValueError(f"{error}. {OUTSIDE_HELP}") from None
         raise
     report["families"], report["results"] = content["families"], content["results"]
+    if content.get("closed_rows"):
+        report["closed_rows"] = content["closed_rows"]
     return report, None
 
 
@@ -384,7 +396,7 @@ class AreaReport:
             yield f"note: {note}"
 
 
-def validate(root=ROOT, *, repository=None, rows_list=None):
+def validate(root=ROOT, *, repository=None, rows_list=None, closures=None):
     """Validate the area of `root`; returns its AreaReport (empty without an area). Sweep data are checked with the
     per-row list `rows_list` (a maker's own, when it stages) or else the one found for the area manifest's sha256 in
     `repository` (default: the checkout this tool runs from)."""
@@ -434,7 +446,7 @@ def validate(root=ROOT, *, repository=None, rows_list=None):
     for entry in sweeps:
         lookup = None if rows_list is not None else (
             lambda: declaration_of(area_manifest, REPOSITORY if repository is None else repository))
-        sweep, note = check_sweep(area, entry, listed, rows_list, lookup)
+        sweep, note = check_sweep(area, entry, listed, rows_list, lookup, closures)
         if sweep["directory"] in {other["directory"] for other in report.sweeps}:
             raise ValueError(f"{AREA}/manifest.json lists {sweep['directory']} twice")
         report.sweeps.append(sweep)
@@ -566,9 +578,10 @@ def stage_library(package, root=ROOT, *, replace=False):
     return validate(root)
 
 
-def stage_sweep_data(data, library, root=ROOT, *, replace=False, declared=None):
+def stage_sweep_data(data, library, root=ROOT, *, replace=False, declared=None, closures=None):
     """Copy a directory of sweep data into the area next to the listed `library` and list it; returns the report.
-    `declared`: the per-row list of the stage being made (its rows outside the bases), used before the copy and after it."""
+    `declared`: the per-row list of the stage being made (its rows outside the bases and closed rows), used before the copy and
+    after it; `closures`: its closures file (required when the list declares closed rows)."""
     root, data = Path(root), Path(data)
     match = LIBRARY_DIRECTORY.fullmatch(library)
     entries = {entry["directory"]: entry for entry in listed_libraries(root)}
@@ -578,7 +591,7 @@ def stage_sweep_data(data, library, root=ROOT, *, replace=False, declared=None):
     index = read_json(data / sweep_data.INDEX)
     if index.get("library") != identity:
         raise ValueError(f"{data}: bound to {index.get('library')!r}, not to {library} ({identity!r})")
-    sweep_data.check(data, identity, declared=declared)
+    sweep_data.check(data, identity, declared=declared, closures=closures)
     directory = f"p-sweep-{match['a']}-{match['b']}"
     sources = sorted(path for path in data.rglob("*") if path.is_file())
     check_file_rule({f"{directory}/{path.relative_to(data).as_posix()}": path.stat().st_size for path in sources})
@@ -594,7 +607,7 @@ def stage_sweep_data(data, library, root=ROOT, *, replace=False, declared=None):
     sweeps.append({"directory": directory, "schema": index.get("schema"), "library": library,
                    "identity": identity, "files": files})
     write_area(root, list(entries.values()), sweeps)
-    return validate(root, rows_list=declared)
+    return validate(root, rows_list=declared, closures=closures)
 
 
 def main():
@@ -611,6 +624,7 @@ def main():
     sweep.add_argument("--library", required=True)
     sweep.add_argument("--replace", action="store_true")
     sweep.add_argument("--declared", type=Path, help="the per-row list (hard-rows.tsv) of the stage being made")
+    sweep.add_argument("--closures", type=Path, help="its closures file (closures.tsv), when the list declares closed rows")
     commands.add_parser("validate")
     commands.add_parser("light-bytes")
     arguments = parser.parse_args()
@@ -624,7 +638,7 @@ def main():
         report = stage_library(arguments.package, replace=arguments.replace)
     elif arguments.command == "stage-sweep-data":
         report = stage_sweep_data(arguments.data, arguments.library, replace=arguments.replace,
-                                  declared=arguments.declared)
+                                  declared=arguments.declared, closures=arguments.closures)
     else:
         report = validate()
     print("\n".join(report.lines()))

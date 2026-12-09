@@ -81,6 +81,8 @@ def declarations(path):
         if kinds and (items.count(kinds[0]) != 1 or items[-1] != kinds[0]):
             raise ValueError(f"{where}: the item {kinds[0]!r} is not the last item of routes_note (before "
                              f"{OUTSIDE_SUFFIX[2:]!r} when present) or is there twice")
+        if kinds and items[:-1] == ["-"]:  # proposal section 10: the item stands ALONE where the note was `-`
+            raise ValueError(f"{where}: routes_note {note!r}: the item stands alone where there is no other note, not after '-'")
         count = check.count(LITERAL)
         if count > 1:
             raise ValueError(f"{where}: value_check holds {LITERAL!r} {count} times (a row is closed at most once)")
@@ -109,7 +111,12 @@ def term_object(text, where):
     tag = value["tag"]
     if not isinstance(tag, list) or not all(isinstance(t, list) and len(t) == 2 and all(type(x) is int for x in t) for t in tag):
         raise ValueError(f"{where}: tag {tag!r} is not a list of [integer, integer] pairs")
-    sweep_data.Expression(value["coefficient"])
+    if [k for k, _ in tag] != sorted({k for k, _ in tag}) or any(e == 0 for _, e in tag):
+        raise ValueError(f"{where}: tag {tag!r} is not sorted by label, without repeats and zero exponents")
+    try:  # read AND evaluated once (a malformed coefficient is refused here, not only by `replaced`)
+        sweep_data.Expression(value["coefficient"]).value(random.Random(0).randrange(1 << 20, sweep_data.PRIME))
+    except ZeroDivisionError:
+        raise ValueError(f"{where}: the coefficient has a zero denominator at the test point") from None
     return value
 
 
@@ -165,7 +172,10 @@ def read_closures(path):
         if c["kind"] == "closed":
             if not (HEX16.fullmatch(c["old"]) and HEX16.fullmatch(c["new"])):
                 raise ValueError(f"{where}: old / new are not 16 lower-case hex digits")
-            c["multiple"] = term_object(c["multiple"], f"{where}: multiple")
+            multiple = term_object(c["multiple"], f"{where}: multiple")
+            if json.dumps(multiple, separators=(",", ":")) != c["multiple"]:
+                raise ValueError(f"{where}: the multiple is not compact JSON (coefficient, then tag)")
+            c["multiple"] = multiple
         rows[pair] = c
     return relations, rows
 
@@ -227,14 +237,52 @@ def family_rows(directory, family):
 
 
 def check_tree(directory, decl):
-    """Every closed row the list declares is in the tree with the declared NEW checksum."""
+    """Every closed row the list declares is in the tree with the declared NEW checksum (each family file parsed once)."""
+    by_family = {}
     for (family, key), d in sorted(decl.items()):
-        if d["kind"] != "closed":
-            continue
+        if d["kind"] == "closed":
+            by_family.setdefault(family, []).append((key, d))
+    for family, items in by_family.items():
         rows = family_rows(directory, family) or {}
-        if key not in rows or row_checksum(rows[key]) != d["new"]:
-            raise ValueError(f"{family} {key}: the tree holds no row with the declared new checksum {d['new']}")
+        for key, d in items:
+            if key not in rows or row_checksum(rows[key]) != d["new"]:
+                raise ValueError(f"{family} {key}: the tree holds no row with the declared new checksum {d['new']}")
     return sum(d["kind"] == "closed" for d in decl.values())
+
+
+def routes_notes(previous, declared, stage, decl, older):
+    """Proposal section 10 between the older list and the newer one: with N the older routes_note of a row (a final
+    `; row outside the bases` taken off and put back at the very end), a row closed in `stage` has the note CLOSED_ITEM alone when
+    N is `-`, else `<N>; CLOSED_ITEM`, N byte for byte; the MODULO_ITEM stands only on the line of the stage that first ships the
+    row (a row of the older list does not gain it)."""
+    head, lines = sweep_data.list_cells(previous)
+    col = {n: i for i, n in enumerate(head)}
+    if "routes_note" not in col:  # an older list without the column (before routes_note existed) gives no earlier note
+        return
+    old_notes = {(c[col["family"]], c[col["terminal"]]): c[col["routes_note"]] for _, c in lines}
+    head, lines = sweep_data.list_cells(declared)
+    col = {n: i for i, n in enumerate(head)}
+    for number, c in lines:
+        pair, note = (c[col["family"]], c[col["terminal"]]), c[col["routes_note"]]
+        d = decl.get(pair)
+        if d and d["kind"] == "closed" and d["stage"] == stage:
+            old = old_notes.get(pair)
+            if old is None:
+                continue  # the clause on a row the older list lacks is refused by replaced() itself
+            outside = old.endswith(OUTSIDE_SUFFIX)
+            n = old[:-len(OUTSIDE_SUFFIX)] if outside else old
+            want = (CLOSED_ITEM if n == "-" else f"{n}; {CLOSED_ITEM}") + (OUTSIDE_SUFFIX if outside else "")
+            if note != want:
+                raise ValueError(f"{declared}: line {number}: routes_note {note!r} is not the earlier note with the item: {want!r}")
+        elif d and d["kind"] == "modulo" and pair in old_notes and pair not in older:
+            raise ValueError(f"{declared}: line {number}: the item {MODULO_ITEM!r} stands only on the line of the stage that "
+                             "first ships the row")
+
+
+def _list_lines(path):
+    """(line number, the line's text) of a per-row list, the header excluded."""
+    lines = Path(path).read_text(encoding="utf-8").split("\n")
+    return [(n, line) for n, line in enumerate(lines[1:], 2) if line]
 
 
 def tag_product(a, b):
@@ -332,20 +380,41 @@ def identity_holds(old, new, multiple, relation, seed=None, points=2):
     modulus; a coefficient off by any nonzero rational function of d is caught unless it vanishes at both points)."""
     rng = random.Random(seed)
     for _ in range(points):
-        d = Fraction(rng.randrange(1, 1 << 40), rng.randrange(1, 1 << 40)) * rng.choice((1, -1))
-        a, b, r = exact_values(old["terms"], d), exact_values(new["terms"], d), exact_values(relation, d, multiple)
+        for _attempt in range(8):  # a random rational d on a pole of a coefficient (vanishingly rare): another point
+            d = Fraction(rng.randrange(1, 1 << 40), rng.randrange(1, 1 << 40)) * rng.choice((1, -1))
+            try:
+                a, b, r = exact_values(old["terms"], d), exact_values(new["terms"], d), exact_values(relation, d, multiple)
+                break
+            except ZeroDivisionError:
+                continue
+        else:
+            raise ValueError("eight random rational points all hit a zero denominator")
         for k in set(a) | set(b) | set(r):
             if a.get(k, 0) - r.get(k, 0) - b.get(k, 0) != 0:
                 return False
     return True
 
 
-def replaced(old_dir, new_dir, stage, declared, closures, previous=None, seed=None):
+def replaced(old_dir, new_dir, stage, declared, closures, previous=None, seed=None, previous_closures=None):
     """Between consecutive stages: every row of the older tree is in the newer one byte-identical (compact JSON), EXCEPT the rows
     whose closing clause names `stage`: for those the older row has the old checksum, the newer row the new one, the identity
     new = old - multiple x relation holds on every term, and (with `previous`, the older stage's list) routes are unchanged. A changed
-    row without such a clause, a removed row or family, or a clause naming `stage` on a row the older tree does not hold, is refused."""
+    row without such a clause, a removed row or family, or a clause naming `stage` on a row the older tree does not hold, is refused.
+    Across stages (with `previous`): a line of the older list that carries a clause is in the newer list byte-identical (a row is
+    closed at most once); when the older list declares closed rows, `previous_closures` (the older stage's closures file) is
+    required and the newer closures file begins with it byte for byte (cumulative)."""
     decl, relations, rows = check_closures(declared, closures)
+    if previous is not None:
+        older = declarations(previous)
+        routes_notes(previous, declared, stage, decl, older)
+        if older and previous_closures is None:
+            raise ValueError(f"{previous} declares closed rows: give the older stage's closures file (--previous-closures)")
+        new_lines = {line for _, line in _list_lines(declared)}
+        for _, line in _list_lines(previous):
+            if "; closed in " in line and line not in new_lines:
+                raise ValueError(f"a line the older list closed is not in the newer list byte-identical: {line[:80]!r}")
+    if previous_closures is not None:
+        cumulative(previous_closures, closures)
     here = {pair: rows[pair] for pair, d in decl.items() if d["kind"] == "closed" and d["stage"] == stage}
     if previous is not None:
         head, lines = sweep_data.list_cells(previous)

@@ -29,7 +29,7 @@ Commands:
                                    at once; it declares the rows outside the bases and the closed rows;
                                    CLOSURES: the revision's closures file (datasets/<revision>/closures.tsv), needed
                                    when the list declares closed rows (closed_rows.py)
-  replaced OLDER NEWER --stage STAGE --declared LIST --closures CLOSURES [--previous OLDLIST]
+  replaced OLDER NEWER --stage STAGE --declared LIST --closures CLOSURES [--previous OLDLIST [--previous-closures OLDCLOSURES]]
                                    two trees of consecutive stages (each an installed tree's root or its
                                    p_integral/p-sweep-1-5 directory): every row of OLDER is in NEWER byte-identical
                                    (compact JSON text), except the rows whose closing clause names STAGE, each with
@@ -382,8 +382,14 @@ def check(directory, identity=None, *, seed=None, declared=None, closures=None):
                            else " and no per-row list declares it" + (f" ({reason})" if reason else ""))
         return lazy["set"], lazy["why"]
 
+    decl = None
     if declared is not None and not callable(declared):
         declaration()  # an explicitly given list: read at once, the reverse rules below always run
+        # the closed rows it declares and the closures file, checked BEFORE the tree is parsed (a list that needs the
+        # closures file is refused at once)
+        decl, _, _ = _closed_rows().check_closures(declared, closures)
+    elif closures is not None:
+        raise ValueError("a closures file is checked together with its per-row list (--declared)")
 
     outside_rows, family_terminals, family_rows = {}, {}, {}
     directory = Path(directory)
@@ -455,13 +461,7 @@ def check(directory, identity=None, *, seed=None, declared=None, closures=None):
     if actual != listed:
         raise ValueError(f"{directory}: files differ from its index (extra {sorted(actual - listed)[:3]}, "
                          f"missing {sorted(listed - actual)[:3]})")
-    closed = 0
-    if declared is not None and not callable(declared):  # the closed rows the list declares (closed_rows.py): the stage's
-        closed_rows = _closed_rows()                      # closures file agrees with the list, the tree holds the new rows
-        decl, _, _ = closed_rows.check_closures(declared, closures)
-        closed = closed_rows.check_tree(directory, decl)
-    elif closures is not None:
-        raise ValueError("a closures file is checked together with its per-row list (--declared)")
+    closed = _closed_rows().check_tree(directory, decl) if decl else 0  # the tree holds each declared closed row
     return {"families": [family["family"] for family in index["families"]],
             "results": len(index["results"]), "files": len(actual),
             "bytes": sum((directory / name).stat().st_size for name in actual),
@@ -734,7 +734,10 @@ def main():
     replacing.add_argument("--stage", required=True, help="the newer revision's stage name, as the closing clauses write it")
     replacing.add_argument("--declared", type=Path, required=True, help="the newer revision's per-row list")
     replacing.add_argument("--closures", type=Path, required=True, help="the newer revision's closures file")
-    replacing.add_argument("--previous", type=Path, help="the older revision's per-row list (routes unchanged)")
+    replacing.add_argument("--previous", type=Path, help="the older revision's per-row list (routes unchanged; its closed lines kept)")
+    replacing.add_argument("--previous-closures", type=Path,
+                           help="the older revision's closures file, required when the older list declares closed rows (the newer "
+                                "closures file begins with it)")
     commands.add_parser("datasets")
     arguments = parser.parse_args()
     if arguments.command == "datasets":
@@ -744,15 +747,21 @@ def main():
         if arguments.command == "replaced":
             closed_rows = _closed_rows()
             report = closed_rows.replaced(sweep_directory(arguments.older), sweep_directory(arguments.newer),
-                                          arguments.stage, arguments.declared, arguments.closures, arguments.previous)
+                                          arguments.stage, arguments.declared, arguments.closures, arguments.previous,
+                                          previous_closures=arguments.previous_closures)
         else:
             report = check(arguments.directory, arguments.identity, declared=arguments.declared, closures=arguments.closures)
-    except (ValueError, OSError) as error:  # OSError: e.g. a --declared file that does not exist (run from the checkout's top)
+    except (ValueError, OSError, ZeroDivisionError) as error:  # OSError: e.g. a missing --declared file (run from the checkout's top)
         hint = ("; a row outside the bases is accepted only with --declared <the revision's own hard-rows.tsv>"
                 if "is not one of a basis" in str(error) and getattr(arguments, "declared", None) is None else "")
         print(f"REFUSED: {error}{hint}", file=sys.stderr)
         return 1
-    print(json.dumps(report))
+    print(json.dumps(report), flush=True)
+    if arguments.command == "replaced":  # a short summary for the reader (the JSON line above is for programs)
+        print(f"OK: {report['rows_compared']:,} rows compared, {report['closed']} closed in {report['stage']}", file=sys.stderr)
+    else:
+        print(f"OK: {len(report['families'])} families, {report['files']} files, {report['bytes']:,} bytes; rows outside the bases "
+              f"{sum(report['rows_outside_bases'].values())}; closed rows {report.get('closed_rows', 0)}", file=sys.stderr)
 
 
 def sweep_directory(path):
@@ -761,6 +770,10 @@ def sweep_directory(path):
     path = Path(path)
     for candidate in (path, path / "p_integral" / "p-sweep-1-5"):
         if (candidate / INDEX).is_file():
+            index = read_json(candidate / INDEX)
+            schema = index.get("schema") if isinstance(index, dict) else None
+            if schema != DATA_SCHEMA:
+                raise ValueError(f"{candidate / INDEX}: schema {schema!r}, not sweep data ({DATA_SCHEMA!r})")
             return candidate
     raise ValueError(f"{path}: neither a sweep-data directory (with {INDEX}) nor an installed tree's root (with p_integral/p-sweep-1-5/{INDEX})")
 
