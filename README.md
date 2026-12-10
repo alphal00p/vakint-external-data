@@ -3,6 +3,16 @@
 Release v0.4.0 (21 November 2026) is the current release and `data-latest` points to it.
 Earlier releases stay available unchanged.
 
+## Thirteenth stage of the hard-terminal rows of the five-loop dataset (sw2m)
+
+[`datasets/vk5l-s12349d-r3c1-sw2m`](datasets/vk5l-s12349d-r3c1-sw2m/README.md) adds to `vk5l-s12349d-r3c1-sw2l` 2 rows of hard terminals (1 family; the per-row list `hard-rows.tsv` names each row's route and value check); every row of `vk5l-s12349d-r3c1-sw2l` is unchanged. Release `data-5l-vk5l-s12349d-r3c1-sw2m`; installed as its own new read-only directory (`install_sweep_data.py`).
+
+[`datasets/vk5l-s12349d-r4c1-sw2m`](datasets/vk5l-s12349d-r4c1-sw2m/README.md) adds to `vk5l-s12349d-r4c1-sw2l` 2 rows of hard terminals (1 family; the per-row list `hard-rows.tsv` names each row's route and value check); every row of `vk5l-s12349d-r4c1-sw2l` is unchanged. Release `data-5l-vk5l-s12349d-r4c1-sw2m`; installed as its own new read-only directory (`install_sweep_data.py`).
+
+The series is add-only: a row, once released, never changes (except a row CLOSED once by a declared symmetry relation, in the list and the closures file), and every later stage is a superset. Installing a keying's stage changes the data digest a campaign bound to that keying's `sw2l` stage pins (`vk5l-s12349d-r3c1-sw2l` or `vk5l-s12349d-r4c1-sw2l`); the library's content (`p_library_sha256`) does not change.
+
+sw2m adds 2 14-line rows of box 77 (T276 keys, terminals of its basis that had no row; the rows stay in the bases' order), with which box 77 has a row for every terminal of its basis, closes no row and carries sw2l's closures file byte for byte. Its tools are those of sw2l's tag, unchanged.
+
 ## Twelfth stage of the hard-terminal rows of the five-loop dataset (sw2l)
 
 [`datasets/vk5l-s12349d-r3c1-sw2l`](datasets/vk5l-s12349d-r3c1-sw2l/README.md) adds to `vk5l-s12349d-r3c1-sw2k` 1 row of hard terminals (1 family; the per-row list `hard-rows.tsv` names each row's route and value check); every other row of `vk5l-s12349d-r3c1-sw2k` is unchanged, and 1 row is CLOSED in place (`closures.tsv`). Release `data-5l-vk5l-s12349d-r3c1-sw2l`; installed as its own new read-only directory (`install_sweep_data.py`).
