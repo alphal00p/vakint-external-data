@@ -113,10 +113,15 @@ def term_object(text, where):
         raise ValueError(f"{where}: tag {tag!r} is not a list of [integer, integer] pairs")
     if [k for k, _ in tag] != sorted({k for k, _ in tag}) or any(e == 0 for _, e in tag):
         raise ValueError(f"{where}: tag {tag!r} is not sorted by label, without repeats and zero exponents")
+    coefficient = value["coefficient"]
+    if not isinstance(coefficient, str) or coefficient != coefficient.strip():  # (sw2l, gate sw2k K3 L2) one spelling: no blank at an end
+        raise ValueError(f"{where}: the coefficient {coefficient!r} is not a string without leading or trailing blanks")
     try:  # read AND evaluated once (a malformed coefficient is refused here, not only by `replaced`)
-        sweep_data.Expression(value["coefficient"]).value(random.Random(0).randrange(1 << 20, sweep_data.PRIME))
+        sweep_data.Expression(coefficient).value(random.Random(0).randrange(1 << 20, sweep_data.PRIME))
     except ZeroDivisionError:
         raise ValueError(f"{where}: the coefficient has a zero denominator at the test point") from None
+    except ValueError as error:  # (sw2l, gate sw2k K3 L2) the reader's error names the file and the line
+        raise ValueError(f"{where}: the coefficient: {error}") from None
     return value
 
 
@@ -173,7 +178,8 @@ def read_closures(path):
             if not (HEX16.fullmatch(c["old"]) and HEX16.fullmatch(c["new"])):
                 raise ValueError(f"{where}: old / new are not 16 lower-case hex digits")
             multiple = term_object(c["multiple"], f"{where}: multiple")
-            if json.dumps(multiple, separators=(",", ":")) != c["multiple"]:
+            # (sw2l, gate sw2k K3 L2) the one spelling: compact JSON with the keys in the order coefficient, then tag
+            if json.dumps({"coefficient": multiple["coefficient"], "tag": multiple["tag"]}, separators=(",", ":")) != c["multiple"]:
                 raise ValueError(f"{where}: the multiple is not compact JSON (coefficient, then tag)")
             c["multiple"] = multiple
         rows[pair] = c
@@ -401,7 +407,8 @@ def replaced(old_dir, new_dir, stage, declared, closures, previous=None, seed=No
     new = old - multiple x relation holds on every term, and (with `previous`, the older stage's list) routes are unchanged. A changed
     row without such a clause, a removed row or family, or a clause naming `stage` on a row the older tree does not hold, is refused.
     Across stages (with `previous`): a line of the older list that carries a clause is in the newer list byte-identical (a row is
-    closed at most once); when the older list declares closed rows, `previous_closures` (the older stage's closures file) is
+    closed at most once), and a line of the newer list whose clause names another stage than `stage` is in the older list
+    byte-identical (a clause is written only by the stage it names); when the older list declares closed rows, `previous_closures` (the older stage's closures file) is
     required and the newer closures file begins with it byte for byte (cumulative)."""
     decl, relations, rows = check_closures(declared, closures)
     if previous is not None:
@@ -413,6 +420,16 @@ def replaced(old_dir, new_dir, stage, declared, closures, previous=None, seed=No
         for _, line in _list_lines(previous):
             if "; closed in " in line and line not in new_lines:
                 raise ValueError(f"a line the older list closed is not in the newer list byte-identical: {line[:80]!r}")
+        # (sw2l, gate sw2k K3 L1) a clause is written only by its own stage: a clause naming another stage stands on a line the
+        # older list holds byte-identical (no back-dated clause on a line the older list did not close)
+        old_lines = {line for _, line in _list_lines(previous)}
+        head, lines = sweep_data.list_cells(declared)
+        col = {n: i for i, n in enumerate(head)}
+        for number, c in lines:
+            d = decl.get((c[col["family"]], c[col["terminal"]]))
+            if d and d["kind"] == "closed" and d["stage"] != stage and "\t".join(c) not in old_lines:
+                raise ValueError(f"{declared}: line {number}: a clause naming {d['stage']}, not {stage}, on a line the older list "
+                                 "does not hold byte-identical (a clause is written only by the stage it names)")
     if previous_closures is not None:
         cumulative(previous_closures, closures)
     here = {pair: rows[pair] for pair, d in decl.items() if d["kind"] == "closed" and d["stage"] == stage}

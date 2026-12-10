@@ -3,6 +3,16 @@
 Release v0.4.0 (21 November 2026) is the current release and `data-latest` points to it.
 Earlier releases stay available unchanged.
 
+## Twelfth stage of the hard-terminal rows of the five-loop dataset (sw2l)
+
+[`datasets/vk5l-s12349d-r3c1-sw2l`](datasets/vk5l-s12349d-r3c1-sw2l/README.md) adds to `vk5l-s12349d-r3c1-sw2k` 1 row of hard terminals (1 family; the per-row list `hard-rows.tsv` names each row's route and value check); every other row of `vk5l-s12349d-r3c1-sw2k` is unchanged, and 1 row is CLOSED in place (`closures.tsv`). Release `data-5l-vk5l-s12349d-r3c1-sw2l`; installed as its own new read-only directory (`install_sweep_data.py`).
+
+[`datasets/vk5l-s12349d-r4c1-sw2l`](datasets/vk5l-s12349d-r4c1-sw2l/README.md) adds to `vk5l-s12349d-r4c1-sw2k` 1 row of hard terminals (1 family; the per-row list `hard-rows.tsv` names each row's route and value check); every other row of `vk5l-s12349d-r4c1-sw2k` is unchanged, and 1 row is CLOSED in place (`closures.tsv`). Release `data-5l-vk5l-s12349d-r4c1-sw2l`; installed as its own new read-only directory (`install_sweep_data.py`).
+
+The series is add-only: a row, once released, never changes (except a row CLOSED once by a declared symmetry relation, in the list and the closures file), and every later stage is a superset. Installing a keying's stage changes the data digest a campaign bound to that keying's `sw2k` stage pins (`vk5l-s12349d-r3c1-sw2k` or `vk5l-s12349d-r4c1-sw2k`); the library's content (`p_library_sha256`) does not change.
+
+sw2l adds 1 14-line row of box 77 (T276 key, terminals of its basis that had no row; the rows stay in the bases' order) and CLOSES one published row (box 75, first released in sw2a, by R170): replaced in place, once, by `closed = shipped - multiple x relation`, declared in `hard-rows.tsv` (the routes_note item `row closed by a symmetry relation` and the clause `; closed in sw2l by <relation>: old <16 hex>, new <16 hex>`) and in the cumulative `closures.tsv` (sw2k's file byte for byte, then the closed row's line). The T241 row of `Pbc09329a50dbf2f3_e1` (box 75) at the key `[1^4,0,1^9,0^5,-1]` is replaced by its closed form: row checksum 2c1bd541e72bf9de -> 97d43b3fe54f3497, 87 -> 86 terms, relation R170. Nothing in a read's log or value names the replacement: these notes, the list line and the closures line are the notice. A result made with the old row needs nothing (the closed row is the same function); a read made with the old row that stopped on unknown master orders, or named them, is read again on sw2l. Its tools refuse, in `tools/sweep_data.py replaced ... --previous <older list>`, a closing clause that names another stage on a line the older list does not hold byte-identical, and read a closed row's multiple in one spelling only.
+
 ## Eleventh stage of the hard-terminal rows of the five-loop dataset (sw2k)
 
 [`datasets/vk5l-s12349d-r3c1-sw2k`](datasets/vk5l-s12349d-r3c1-sw2k/README.md) adds to `vk5l-s12349d-r3c1-sw2j` 4 rows of hard terminals (1 family; the per-row list `hard-rows.tsv` names each row's route and value check); every row of `vk5l-s12349d-r3c1-sw2j` is unchanged. Release `data-5l-vk5l-s12349d-r3c1-sw2k`; installed as its own new read-only directory (`install_sweep_data.py`).

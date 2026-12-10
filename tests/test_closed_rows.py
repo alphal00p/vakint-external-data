@@ -247,6 +247,28 @@ class ClosedRowsTest(unittest.TestCase):
         self.refused("stands alone where there is no other note", lambda: closed_rows.declarations(
             self.write_list(note=f"-; {item}", check="two walks")))
 
+    def test_a_clause_is_written_only_by_the_stage_it_names(self):
+        # (gate sw2k K3 L1) sw2k's list adds a clause naming the EARLIER stage sw2j to a line sw2j's list did not close (the row
+        # itself unchanged, a matching closures line present): refused; the same line carried byte-identical from sw2j: accepted
+        previous, listed, closures = self.previous_list(NOTE), self.write_list(), self.write_closures()
+        self.refused("a clause naming sw2j, not sw2k", lambda: closed_rows.replaced(
+            self.old, self.old, "sw2k", listed, closures, previous=previous))
+        carried = closed_rows.replaced(self.new, self.new, "sw2k", listed, closures, previous=listed, previous_closures=closures)
+        self.assertEqual(carried["closed"], 0)
+
+    def test_the_multiple_has_one_spelling(self):
+        # (gate sw2k K3 L2) keys in the order coefficient, then tag; no blank at either end of a coefficient; a malformed
+        # coefficient's error names the closures file and its line
+        for multiple, text in (({"tag": MULTIPLE["tag"], "coefficient": MULTIPLE["coefficient"]}, "is not compact JSON (coefficient, then tag)"),
+                               (dict(MULTIPLE, coefficient=MULTIPLE["coefficient"] + " "), "leading or trailing blanks"),
+                               (dict(MULTIPLE, coefficient=" " + MULTIPLE["coefficient"]), "leading or trailing blanks")):
+            closures = self.write_closures(multiple=multiple)
+            self.refused(text, lambda: closed_rows.read_closures(closures))
+            self.refused(text, lambda: sweep_data.check(self.new, IDENTITY, declared=self.write_list(), closures=closures))
+        closures = self.write_closures(multiple=dict(MULTIPLE, coefficient="(d-6)/(d-2"))
+        self.refused(f"{closures}: line 3: multiple: the coefficient: a missing ')'", lambda: closed_rows.read_closures(closures))
+        self.assertEqual(self.replaced()["closed"], 1)  # the canonical spelling still passes
+
     def test_an_undeclared_change_is_refused(self):
         self.edit_row(self.new, "[2,1]", lambda row: row["terms"][0].update(coefficient="(-(d-2))/(1)"))
         self.refused("changed without a closing clause naming sw2j", self.replaced)
