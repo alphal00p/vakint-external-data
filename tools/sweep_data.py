@@ -567,6 +567,20 @@ def area_data_records(area, where):
     return records
 
 
+REPLACED_LIBRARY = "replaced_library_files"
+
+
+def library_records(area):
+    """The library files an area manifest lists, as `p_integral/<library directory>/<name>` -> record."""
+    return {f"p_integral/{library['directory']}/{plain(name)}": record
+            for library in area["libraries"] for name, record in library["files"].items()}
+
+
+def library_heads(area):
+    """An area manifest's library entries without their file lists (directory, schema, scope, identity)."""
+    return [{key: value for key, value in library.items() if key != "files"} for library in area["libraries"]]
+
+
 def validate_replacement(root, index_path, index):
     """A sweep-data release that REPLACES the data of an earlier one (INDEX.json of schema
     vakint.external-data.sweep-data-replacement.v1): `bases` = the published states its apply tool starts from (each a
@@ -574,16 +588,39 @@ def validate_replacement(root, index_path, index):
     the two manifests and every data file after the apply, `removed` = the data files of the base revision that the
     release drops. Checked: the records, every base against its own description, the new area manifest's entries against
     `new`, `removed` against the base revision, the index the release names, the checksums, the learns. Returns the
-    revision."""
+    revision.
+
+    A library file is part of such a release only when the release DECLARES it: `replaced_library_files` (optional) maps
+    `p_integral/<library directory>/<name>` to {"old": record, "new": record}, a file of a library the area manifest
+    lists, replaced by another of the same name (no file is added or removed). Each declared file is in `new` with its
+    new record, the new area manifest lists it so, and every base's area manifest lists it with the old record (or, a
+    base that already carries it, the new one). A base that is itself such a release records the file as its own area
+    manifest lists it (a stage after one that replaced a library file declares the same file again). Every other library
+    file, and every library entry's directory, schema, scope and identity, is the same in every base's area manifest and
+    the new one; `new` and the bases record nothing else outside the sweep-data directory."""
     revision = index_path.parent
     keys_exactly(index, ("schema", "revision", "base_revision", "base_release", "bases", "removed", "new",
-                         "sweep_data"), str(index_path))
+                         "sweep_data"), str(index_path), optional=(REPLACED_LIBRARY,))
     if index["revision"] != revision.name:
         raise ValueError(f"{index_path}: the revision {index['revision']!r} is not its directory's name")
     if index["base_revision"] not in index["bases"]:
         raise ValueError(f"{index_path}: the base revision {index['base_revision']} is not among the bases")
     keys_exactly(index["sweep_data"], ("directory", "index_sha256"), f"{index_path}: sweep_data")
     directory = index["sweep_data"]["directory"]
+    declared = index.get(REPLACED_LIBRARY, {})
+    if REPLACED_LIBRARY in index and (not isinstance(declared, dict) or not declared):
+        raise ValueError(f"{index_path}: {REPLACED_LIBRARY} declares no file")
+    for name, change in declared.items():
+        where = f"{index_path}: {REPLACED_LIBRARY} {plain(name)}"
+        keys_exactly(change, ("old", "new"), where)
+        check_record(change["old"], f"{where} old")
+        check_record(change["new"], f"{where} new")
+        if change["old"] == change["new"]:
+            raise ValueError(f"{where}: the old and the new record are the same")
+        if name.startswith(directory + "/") or name in MANIFESTS:
+            raise ValueError(f"{where}: not a library file")
+        if index["new"].get(name) != change["new"]:
+            raise ValueError(f"{where}: `new` does not record the file as declared")
     for side, files in [("new", index["new"])] + [(f"base {name}", files) for name, files in index["bases"].items()]:
         for name, record in files.items():
             plain(name)
@@ -591,9 +628,20 @@ def validate_replacement(root, index_path, index):
         for name in MANIFESTS:
             if name not in files:
                 raise ValueError(f"{index_path}: {side} has no record of {name}")
-        stray = [name for name in files if name not in MANIFESTS and not name.startswith(directory + "/")]
+        # a declared library file may be recorded by `new` and by a base that is itself a release declaring it (the stage
+        # after one that replaced a library file declares the same file again); every base record of it is checked below
+        stray = [name for name in files if name not in MANIFESTS and not name.startswith(directory + "/")
+                 and name not in declared]
         if stray:
             raise ValueError(f"{index_path}: {side} records files outside {directory}: {stray[:3]}")
+    area_copy = revision / "p_integral-manifest.json"
+    if data_record(area_copy) != index["new"]["p_integral/manifest.json"]:
+        raise ValueError(f"{area_copy}: not the new area manifest of {index_path}")
+    area = json.loads(area_copy.read_text())
+    new_library = library_records(area)
+    for name, change in declared.items():
+        if new_library.get(name) != change["new"]:
+            raise ValueError(f"{area_copy}: does not list the declared library file {name} with its new record")
     for name, files in index["bases"].items():
         base = root / "datasets" / name
         if not base.is_dir():
@@ -601,14 +649,26 @@ def validate_replacement(root, index_path, index):
         copy = base / "p_integral-manifest.json"
         if data_record(copy) != files["p_integral/manifest.json"]:
             raise ValueError(f"{copy}: not the area manifest the base {name} of {index_path} records")
-        listed = area_data_records(read_json(copy), str(copy))
-        held = {key: value for key, value in files.items() if key not in MANIFESTS}
+        base_area = read_json(copy)
+        listed = area_data_records(base_area, str(copy))
+        held = {key: value for key, value in files.items() if key not in MANIFESTS and key not in declared}
         if listed != held:
             raise ValueError(f"{index_path}: the base {name} records other data files than its area manifest lists")
-    area_copy = revision / "p_integral-manifest.json"
-    if data_record(area_copy) != index["new"]["p_integral/manifest.json"]:
-        raise ValueError(f"{area_copy}: not the new area manifest of {index_path}")
-    area = json.loads(area_copy.read_text())
+        if library_heads(base_area) != library_heads(area):
+            raise ValueError(f"{index_path}: the base {name} lists other libraries than the release")
+        base_library = library_records(base_area)
+        if set(base_library) != set(new_library):
+            raise ValueError(f"{index_path}: the base {name}'s library has other files than the release's "
+                             f"({sorted(set(base_library) ^ set(new_library))[:3]})")
+        for file in declared:
+            if file in files and files[file] != base_library.get(file):
+                raise ValueError(f"{index_path}: the base {name} records the library file {file} otherwise than its "
+                                 "area manifest lists it")
+        for file, record in base_library.items():
+            allowed = (declared[file]["old"], declared[file]["new"]) if file in declared else (new_library[file],)
+            if record not in allowed:
+                raise ValueError(f"{index_path}: the library file {file} of the base {name} is not the release's"
+                                 + (" (nor the declared old file)" if file in declared else " and is not declared"))
     entries = area.get("sweep_data")
     if not isinstance(entries, list) or len(entries) != 1:
         raise ValueError(f"{area_copy}: exactly one sweep_data entry is written")
@@ -624,10 +684,10 @@ def validate_replacement(root, index_path, index):
         raise ValueError(f"{area_copy}: sweep data {entry.get('directory')} not bound to a listed library")
     if f"p_integral/{entry['directory']}" != directory:
         raise ValueError(f"{index_path}: sweep_data names {directory}, the area manifest {entry['directory']}")
-    new_data = {key: value for key, value in index["new"].items() if key not in MANIFESTS}
+    new_data = {key: value for key, value in index["new"].items() if key not in MANIFESTS and key not in declared}
     if area_data_records(area, str(area_copy)) != new_data:
         raise ValueError(f"{index_path}: the new data files differ from the sweep_data entry of {area_copy}")
-    base_data = {key for key in index["bases"][index["base_revision"]] if key not in MANIFESTS}
+    base_data = {key for key in index["bases"][index["base_revision"]] if key not in MANIFESTS and key not in declared}
     if index["removed"] != sorted(base_data - set(new_data)):
         raise ValueError(f"{index_path}: removed is not the base revision's data files the release drops")
     record = index["new"].get(f"{directory}/{INDEX}")

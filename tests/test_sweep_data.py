@@ -564,6 +564,126 @@ class ReplacementTest(DatasetsTest):
     def test_a_revision_named_otherwise_is_refused(self):
         self.refused(lambda value: value.update(revision="rev3"), "revision")
 
+    LIBRARY_FILE = "p_integral/p-library-1-1/library.json"
+    OLD = {"sha256": "aa" * 32, "bytes": 3}
+    NEW = {"sha256": "a3" * 32, "bytes": 4}
+
+    def replace_library_file(self, area_change=None, new=True, declaration=True):
+        """rev2 replaces the library file library.json (old record OLD, new record NEW): its area manifest lists NEW
+        (or `area_change` edits it), `new` records it, INDEX.json declares it."""
+        area = self.root / "datasets/rev2/p_integral-manifest.json"
+        edit(area, area_change or (lambda value: value["libraries"][0]["files"].update({"library.json": self.NEW})))
+
+        def change(value):
+            value["new"]["p_integral/manifest.json"] = data.file_record(area)
+            if new:
+                value["new"][self.LIBRARY_FILE] = self.NEW
+            if declaration:
+                value[sweep_data.REPLACED_LIBRARY] = {self.LIBRARY_FILE: {"old": self.OLD, "new": self.NEW}}
+        edit(self.replacement, change)
+
+    def test_a_declared_library_file_is_accepted(self):
+        self.replace_library_file()
+        self.assertEqual(sweep_data.validate_datasets(self.root), ["rev", "rev2"])
+
+    def test_an_undeclared_library_file_is_refused(self):
+        self.replace_library_file(declaration=False)
+        self.refused(lambda value: None, "outside")
+
+    def test_a_library_the_area_lists_otherwise_without_a_declaration_is_refused(self):
+        self.replace_library_file(new=False, declaration=False)
+        self.refused(lambda value: None, "not declared")
+
+    def test_a_declaration_the_area_does_not_follow_is_refused(self):
+        self.replace_library_file(area_change=lambda value: None)
+        self.refused(lambda value: None, "does not list the declared library file")
+
+    def test_a_declared_file_the_new_records_do_not_hold_is_refused(self):
+        self.replace_library_file()
+        self.refused(lambda value: value["new"][self.LIBRARY_FILE].update(bytes=5), "as declared")
+
+    def test_a_declared_old_record_the_bases_do_not_hold_is_refused(self):
+        self.replace_library_file()
+        self.refused(lambda value: value[sweep_data.REPLACED_LIBRARY][self.LIBRARY_FILE]["old"].update(bytes=9),
+                     "nor the declared old file")
+
+    def test_an_added_library_file_is_refused(self):
+        self.replace_library_file(area_change=lambda value: value["libraries"][0]["files"].update({"extra.json": self.NEW}))
+        extra = "p_integral/p-library-1-1/extra.json"
+
+        def change(value):
+            value[sweep_data.REPLACED_LIBRARY] = {extra: {"old": self.OLD, "new": self.NEW}}
+            value["new"][extra] = self.NEW
+            value["new"].pop(self.LIBRARY_FILE)
+        self.refused(change, "other files")
+
+    def test_an_empty_or_idle_declaration_is_refused(self):
+        self.replace_library_file()
+        self.refused(lambda value: value.update({sweep_data.REPLACED_LIBRARY: {}}), "declares no file")
+        self.refused(lambda value: value.update({sweep_data.REPLACED_LIBRARY: {
+            self.LIBRARY_FILE: {"old": self.NEW, "new": self.NEW}}}), "same")
+
+    def test_a_declared_sweep_data_file_is_refused(self):
+        self.replace_library_file()
+        name = "p_integral/p-sweep-1-1/INDEX.json"
+        self.refused(lambda value: value[sweep_data.REPLACED_LIBRARY].update(
+            {name: {"old": self.OLD, "new": value["new"][name]}}), "not a library file")
+
+    def test_another_library_identity_is_refused(self):
+        self.replace_library_file(area_change=lambda value: value["libraries"][0].update(
+            identity="p-library:other", files={"library.json": self.NEW}))
+        self.refused(lambda value: None, "other libraries")
+
+    def test_a_base_that_carries_the_new_file_already_is_accepted(self):
+        self.replace_library_file()
+        area = self.root / "datasets/rev/p_integral-manifest.json"
+        edit(area, lambda value: value["libraries"][0]["files"].update({"library.json": self.NEW}))
+        edit(self.index, lambda value: value["new"].update({"p_integral/manifest.json": data.file_record(area)}))
+        edit(self.replacement, lambda value: value["bases"]["rev"].update({"p_integral/manifest.json":
+                                                                            data.file_record(area)}))
+        self.assertEqual(sweep_data.validate_datasets(self.root), ["rev", "rev2"])
+
+    def stage_after(self, declaration=True):
+        """rev3 follows rev2, which replaced library.json: the same sweep data; its bases are rev2 (whose records hold the
+        replaced file) and rev2's bases. With `declaration` it declares the same replacement again (its area manifest
+        lists NEW); without, its area manifest lists OLD (built from the bare base) and nothing is declared."""
+        self.replace_library_file()
+        rev2 = json.loads(self.replacement.read_text())
+        revision = self.root / "datasets/rev3"
+        area = revision / "p_integral-manifest.json"
+        write(area, json.loads((self.root / "datasets/rev2/p_integral-manifest.json").read_text()))
+        if not declaration:
+            edit(area, lambda value: value["libraries"][0]["files"].update({"library.json": self.OLD}))
+        (revision / "SHA256SUMS").write_text(f"{'d2' * 32}  rev3-sweep-data.tar.gz\n")
+        new = dict(rev2["new"], **{"manifest.json": {"sha256": "f2" * 32, "bytes": 5},
+                                   "p_integral/manifest.json": data.file_record(area)})
+        index = {"schema": sweep_data.REPLACEMENT_SCHEMA, "revision": "rev3", "base_revision": "rev2",
+                 "base_release": "v2", "bases": {"rev2": rev2["new"], **rev2["bases"]}, "removed": [], "new": new,
+                 "sweep_data": rev2["sweep_data"]}
+        if declaration:
+            index[sweep_data.REPLACED_LIBRARY] = rev2[sweep_data.REPLACED_LIBRARY]
+        else:
+            new.pop(self.LIBRARY_FILE)
+        self.after = revision / "INDEX.json"
+        write(self.after, index)
+
+    def test_a_stage_after_a_replacement_that_declares_it_again_is_accepted(self):
+        self.stage_after()
+        self.assertEqual(sweep_data.validate_datasets(self.root), ["rev", "rev2", "rev3"])
+
+    def test_a_stage_after_a_replacement_that_does_not_declare_it_is_refused(self):
+        self.stage_after(declaration=False)
+        with self.assertRaises(ValueError) as caught:
+            sweep_data.validate_datasets(self.root)
+        self.assertIn("base rev2 records files outside", str(caught.exception))
+
+    def test_a_base_recording_a_declared_file_otherwise_than_its_area_is_refused(self):
+        self.stage_after()
+        edit(self.after, lambda value: value["bases"]["rev2"].update({self.LIBRARY_FILE: self.OLD}))
+        with self.assertRaises(ValueError) as caught:
+            sweep_data.validate_datasets(self.root)
+        self.assertIn("otherwise than its area manifest", str(caught.exception))
+
     def complete_learns(self, change=None):
         """rev2's learns: ONE manifest listing rev's archive (hosted by rev's release) and rev2's own new archive."""
         self.learns()

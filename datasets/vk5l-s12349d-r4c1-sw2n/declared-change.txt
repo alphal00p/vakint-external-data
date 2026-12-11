@@ -1,0 +1,30 @@
+vk5l-s12349d-r4c1-sw2n: the declared change of the master catalogue
+
+File: p_integral/p-library-1-5/p-master-catalogue.json (the same file in both keyings, r3c1 and r4c1).
+Old, catalogue id 6f642517: sha256 6f6425171b78a8e1401472e2f919eb597f4eb8c10e0dbeda5df6c8e6c9a42d3b, 6,834,675 bytes, data_version ggppss-5L-v4-rc7
+  (the catalogue of every published tree of vk5l-s12349d-r3c1 and vk5l-s12349d-r4c1 up to sw2m).
+New, catalogue id e6e811f0: sha256 e6e811f03802f751d6657e3a1ed370af6d7eec3adcb0fc8d6fa3aa574c9f56c8, 6,842,502 bytes, data_version ggppss-5L-v4-rc8.
+
+The change, and nothing else (vk5l-s12349d-r4c1-sw2n-declared-change.tsv: one row per item, 24 rows under its header):
+- the file row: old and new sha256 and sizes;
+- data_version ggppss-5L-v4-rc7 -> ggppss-5L-v4-rc8;
+- 8 known_through marks, each moving by one, and 8 orders added, each the order after its master's
+  old known_through (sha256 of the added text): the factorised orders int6@5, int8@7, int11@7, int17@6;
+  the two-loop kite orders int38@7, int41@6, int47@7, int50@6;
+- 6 dependent texts substituted (old and new sha256 of the text, the references replaced):
+  int40@6 (UNKNOWN(ggppss_int_47,7))
+  int43@4 (UNKNOWN(ggppss_int_47,7))
+  int52@3 (UNKNOWN(ggppss_int_47,7))
+  int72@4 (UNKNOWN(ggppss_int_47,7))
+  int80@3 (UNKNOWN(ggppss_int_47,7))
+  int249@3 (UNKNOWN(ggppss_int_38,7);UNKNOWN(ggppss_int_41,6);UNKNOWN(ggppss_int_47,7);UNKNOWN(ggppss_int_50,6))
+  Rule of a substitution: new text = old text with each listed UNKNOWN(s,k) replaced by "(" + the new file's text of order k of s + ")";
+  every other byte is unchanged.
+Table columns: kind, master, order, old, new, detail; a text is named by the sha256 of the UTF-8 bytes of its "exact" string.
+
+The full difference: vk5l-s12349d-r4c1-sw2n-catalogue.diff (also datasets/vk5l-s12349d-r4c1-sw2n/catalogue.diff in the repository),
+the unified diff of the two files (15 lines removed, 39 added). Applied to the old file it gives the new one byte for byte:
+  patch -o rc8.json <vk5l-s12349d-r4c1-sw2m tree>/p_integral/p-library-1-5/p-master-catalogue.json vk5l-s12349d-r4c1-sw2n-catalogue.diff && sha256sum rc8.json
+must print e6e811f03802f751d6657e3a1ed370af6d7eec3adcb0fc8d6fa3aa574c9f56c8.
+The values and their derivations: vk5l-s12349d-r4c1-sw2n-derivation-record.md. The entries they complete:
+vk5l-s12349d-r4c1-sw2n-unblocked-entries.tsv.

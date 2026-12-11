@@ -3,6 +3,16 @@
 Release v0.4.0 (21 November 2026) is the current release and `data-latest` points to it.
 Earlier releases stay available unchanged.
 
+## Fourteenth stage of the five-loop dataset (sw2n): master catalogue rc8
+
+[`datasets/vk5l-s12349d-r3c1-sw2n`](datasets/vk5l-s12349d-r3c1-sw2n/README.md) replaces in `vk5l-s12349d-r3c1-sw2m` one file of the p library, its master catalogue (`ggppss-5L-v4-rc7` -> `ggppss-5L-v4-rc8`: 8 orders added, 6 dependent orders substituted; declared in `declared-change.tsv`, in full in `catalogue.diff`); the sweep data and every row are sw2m's, byte for byte. Release `data-5l-vk5l-s12349d-r3c1-sw2n`, with the library alone as a tarball in parts; installed as its own new read-only directory (`install_sweep_data.py` of this release).
+
+[`datasets/vk5l-s12349d-r4c1-sw2n`](datasets/vk5l-s12349d-r4c1-sw2n/README.md) replaces in `vk5l-s12349d-r4c1-sw2m` one file of the p library, its master catalogue (`ggppss-5L-v4-rc7` -> `ggppss-5L-v4-rc8`: 8 orders added, 6 dependent orders substituted; declared in `declared-change.tsv`, in full in `catalogue.diff`); the sweep data and every row are sw2m's, byte for byte. Release `data-5l-vk5l-s12349d-r4c1-sw2n`, with the library alone as a tarball in parts; installed as its own new read-only directory (`install_sweep_data.py` of this release).
+
+From sw2n on, the trees named `vk5l-s12349d-r3c1` and `vk5l-s12349d-r4c1` carry catalogue revision rc8. Installing a keying's sw2n changes the data digest a campaign bound to that keying's sw2m stage pins and the library's content digest (`p_library_sha256`); no row changes. The series is add-only: a row, once released, never changes (except a row CLOSED once by a declared symmetry relation, in the list and the closures file), and a library file changes only by a declared replacement.
+
+`tools/sweep_data.py` gains the declared replacement of a library file: an `INDEX.json` of schema `vakint.external-data.sweep-data-replacement.v1` may name, in `replaced_library_files`, library files the release replaces (old and new record); every other library file, and every library entry's directory, schema, scope and identity, must be the same in every base and the new state, and a later stage declares the same file again. The tests gain 14 cases.
+
 ## Thirteenth stage of the hard-terminal rows of the five-loop dataset (sw2m)
 
 [`datasets/vk5l-s12349d-r3c1-sw2m`](datasets/vk5l-s12349d-r3c1-sw2m/README.md) adds to `vk5l-s12349d-r3c1-sw2l` 2 rows of hard terminals (1 family; the per-row list `hard-rows.tsv` names each row's route and value check); every row of `vk5l-s12349d-r3c1-sw2l` is unchanged. Release `data-5l-vk5l-s12349d-r3c1-sw2m`; installed as its own new read-only directory (`install_sweep_data.py`).
