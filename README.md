@@ -3,6 +3,14 @@
 Release v0.4.0 (21 November 2026) is the current release and `data-latest` points to it.
 Earlier releases stay available unchanged.
 
+## Fifteenth stage of the five-loop dataset (sw2o): master catalogue 652a3af5
+
+[`datasets/vk5l-s12349d-r3c1-sw2o`](datasets/vk5l-s12349d-r3c1-sw2o/README.md) replaces in `vk5l-s12349d-r3c1-sw2m` one file of the p library, its master catalogue (`ggppss-5L-v4-rc7` -> 652a3af5, data version `ggppss-5L-v4-rc8`: sw2n's change of the catalogue and the eight corner rows through their stated depth (eps^0; eps^-1 for row 207); declared in `declared-change.json` and `declared-change.md`); the sweep data and every row are sw2m's, byte for byte. Release `data-5l-vk5l-s12349d-r3c1-sw2o`, with the library alone as a tarball in parts; installed as its own new read-only directory (`install_sweep_data.py` of this release) from a directory with the published catalogue.
+
+[`datasets/vk5l-s12349d-r4c1-sw2o`](datasets/vk5l-s12349d-r4c1-sw2o/README.md) replaces in `vk5l-s12349d-r4c1-sw2m` one file of the p library, its master catalogue (`ggppss-5L-v4-rc7` -> 652a3af5, data version `ggppss-5L-v4-rc8`: sw2n's change of the catalogue and the eight corner rows through their stated depth (eps^0; eps^-1 for row 207); declared in `declared-change.json` and `declared-change.md`); the sweep data and every row are sw2m's, byte for byte. Release `data-5l-vk5l-s12349d-r4c1-sw2o`, with the library alone as a tarball in parts; installed as its own new read-only directory (`install_sweep_data.py` of this release) from a directory with the published catalogue.
+
+sw2o is made on sw2m, beside sw2n, and supersedes it: its catalogue holds sw2n's change in full and differs from sw2n's catalogue (`e6e811f0`) in 8 terminal rows only; both carry the data version `ggppss-5L-v4-rc8` and are told apart by their sha256. Installing a keying's sw2o changes the data digest and the library's content digest (`p_library_sha256`); no row changes. An installed sw2n directory is not a base for sw2o. Tools unchanged (sw2n's).
+
 ## Fourteenth stage of the five-loop dataset (sw2n): master catalogue rc8
 
 [`datasets/vk5l-s12349d-r3c1-sw2n`](datasets/vk5l-s12349d-r3c1-sw2n/README.md) replaces in `vk5l-s12349d-r3c1-sw2m` one file of the p library, its master catalogue (`ggppss-5L-v4-rc7` -> `ggppss-5L-v4-rc8`: 8 orders added, 6 dependent orders substituted; declared in `declared-change.tsv`, in full in `catalogue.diff`); the sweep data and every row are sw2m's, byte for byte. Release `data-5l-vk5l-s12349d-r3c1-sw2n`, with the library alone as a tarball in parts; installed as its own new read-only directory (`install_sweep_data.py` of this release).
